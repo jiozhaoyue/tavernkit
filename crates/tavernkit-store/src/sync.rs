@@ -17,7 +17,7 @@ pub struct ArchiveResult {
 pub fn archive_one_way(src_dir: &Path, remote_root: &str, dry_run: bool) -> Result<ArchiveResult, StoreError> {
     let ts = Local::now().format("%Y-%m-%d_%H%M%S").to_string();
     let trimmed = remote_root.trim_end_matches('/');
-    let backup_dir = format!("{trimmed}/_history/{ts}");
+    let backup_dir = format!("{trimmed}_history/{ts}");
 
     let mut cmd = Command::new("rclone");
     cmd.arg("copy")
