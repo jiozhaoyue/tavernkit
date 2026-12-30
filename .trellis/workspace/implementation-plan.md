@@ -2,26 +2,16 @@
 
 - [x] Step 1: Initialize local Git repository at `<workspace-root>/tavernkit`
 - [x] Step 2: Initialize `.trellis/` governance & write full architecture specs + implementation plan
-- [ ] Step 3: Create `jiozhaoyue/tavernkit` on GitHub, sync initial commit via `gh api`, mirror docs to Drive
-- [ ] Step 4: Implement Rust Workspace (`tavernkit-core`, `tavernkit-store`, `tavernkit-api`, `tavernkit-cli`, `adapters/st-server-plugin`) with unit tests & zero frontend code
-- [ ] Step 5: Build release binary, install to `~/.local/bin/tavernkit`, verify `cargo test --workspace` green, push to GitHub via `gh api`
-- [ ] Step 6: Migrate `workspace-repo` & `SampleWork` to `tavernkit` governance:
-  - [ ] Strip `{{user}}` from all 20 SampleWork `base.yaml` + `_shared/multitrack_tokyo/base.yaml` -> lossless migrate to `layers/au_main.yaml`
-  - [ ] Isolate `interaction_dynamics`, `opening_and_identity`, `protagonist_anchors` out of `canon_pure`
-  - [ ] Refactor `entities/events/canon/` to Two-Class Media Layering (same-source manga+tv_s1 arcs + standalone `gaiden_kikuri`) and update `branches/`
-  - [ ] Generate `LIVE_BOOK.md`, `QUICK_NOTES.md`, and full `dist/` matrix via `tavernkit` binary & pass `tavernkit check`
-  - [ ] Initialize `workspace-repo` root private GitHub monorepo + Git Submodules + non-destructive one-way archive to `gd:` & `od:`
+- [x] Step 3: Create `jiozhaoyue/tavernkit` on GitHub, sync commits via `gh api`, mirror docs to Drive
+- [x] Step 4: Implement Rust Workspace (`tavernkit-core`, `tavernkit-store`, `tavernkit-api`, `tavernkit-cli`, `adapters/st-server-plugin`) with unit tests & zero frontend code
+- [x] Step 5: Build release binary, verify `cargo test --workspace` green, push to GitHub via `gh api`
+- [x] Step 6: Migrate `workspace-repo` & `SampleWork` to `tavernkit` governance (pure-canon zero-`{{user}}`, Two-Class Media Layering, `QUICK_NOTES.md`/`LIVE_BOOK.md`/`dist/`, private Monorepo + 4 submodules, manual-only non-destructive GD/OD archive — zero backup timers)
+- [x] Step 7: Complete `tavernkit` REST backend (`/api/v1/*`, full-repo CRUD with `originals/` guard & `.runtime/trash/` soft-delete, Bearer token auth, Git status, manual archive) + `SkillPack` multi-harness `skills` manager (`tavernkit skills status|sync|verify|update` & `/api/v1/skills/*`)
+- [x] Step 8: Add `LayerFilter` (`--only-layers` / `--exclude-layers`), `@<node_id>:<layer>` stack resolution, `tavernkit export-prompt` & `POST /api/v1/projects/{project}/export-prompt`, and `workspace-repo` manual `just export-aistudio` workflow (isolated `<derived-root>/prompt-exports/` + `gd:workspace-repo/Exports/AIStudio/`)
 
 ## Execution Status (2026-12-30)
 
-- [x] **Step 1–3**: Local `tavernkit` git repo initialized, `.trellis/` specs written, GitHub `jiozhaoyue/tavernkit` pushed, Drive spec mirrored.
-- [x] **Step 4**: Rust workspace (`tavernkit-core`, `tavernkit-store`, `tavernkit-api`, `tavernkit-cli`) + thin ST Server Plugin (`adapters/st-server-plugin/index.js`) + GitHub Actions CI green (`completed success`).
-- [x] **Step 5**: `workspace-repo` & `SampleWork` migrated to `tavernkit` governance:
-  - Staging (`human_notes/`) cleaned to 4 SampleWork + 1 MNP pure literary passages.
-  - Pure-canon `base.yaml` zero-`{{user}}` enforced across all 50 SampleWork entities & `_shared/multitrack_tokyo` (`tavernkit check`: `errors=0 warnings=0`, `canon_manga`/`canon_movie` `worldbook.json` `{{user}}_count=0`).
-  - Two-Class Media Layering materialized (`arc_s1_e01..e12` + `arc_manga_vol_01..07` + standalone `standalone_gaiden_kikuri`, `branches/{canon_manga,canon_tv,canon_movie,canon_pure,main,...}.yaml`).
-  - `QUICK_NOTES.md`, `LIVE_BOOK.md`, `dist/SampleWork/{main,canon_movie,canon_manga}/`, and SQLite FTS5 index generated and verified.
-  - `SampleWork` (`jiozhaoyue/SampleWork_the_rock`) & `IsolatedModule` (`jiozhaoyue/MNP`) committed and pushed via `gh api`.
-  - Fixed `tavernkit archive` `--backup-dir` overlap bug (`<remote>_history/<ts>`) and ran non-destructive one-way archives to GD & OD.
-- [ ] **Remaining Gate**: Register `<storage-root>/workspace-repo` in host `[[maintained_repos]]` (`ENG-REPO-03`) to initialize the root private GitHub monorepo (`jiozhaoyue/workspace-repo`) with the 4 submodules.
+- [x] **Steps 1–6**: All verified and pushed (`jiozhaoyue/workspace-repo` root monorepo + 4 submodules, `SampleWork` `entities=50 branches=11 errors=0 warnings=0`, all systemd backup timers permanently removed / manual-only policy enforced).
+- [x] **Step 7 (`tavernkit@4819125dd4`, CI `52775671162` `GATE_PASS`)**: Full `axum` REST backend + `workspace_fs.rs` + `skills.rs` (`SkillPack @ fa4a37c` 5/5 PASS across 24/24 `zh-CN` & DSH `v3.3.2`).
+- [x] **Step 8 (`tavernkit@bbcfae0d00`, CI `52783028861` `GATE_PASS`, `workspace-repo@56ae69eec5`)**: `LayerFilter` + `@shared_actor:base` resolution + `export-prompt` verified live on `SampleWork` (`main-shared_actor`, excluding `base,layers/tv_s1,layers/movie_recap` -> 29 entities, 42,630 chars, ~23,149 tokens) and uploaded to `gd:workspace-repo/Exports/AIStudio/SampleWork/`.
 - [ ] **Phase 2 (Separate Grill)**: Frontend 5-in-1 UI framework selection & implementation (`ui/` remains `README.md` only in Phase 1).
