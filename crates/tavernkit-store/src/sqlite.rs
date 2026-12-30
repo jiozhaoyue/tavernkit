@@ -10,8 +10,18 @@ pub enum StoreError {
     Sql(#[from] rusqlite::Error),
     #[error("Core error: {0}")]
     Core(#[from] tavernkit_core::merge::CoreError),
+    #[error("IO error: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("YAML error: {0}")]
+    Yaml(#[from] serde_yaml::Error),
     #[error("Command error: {0}")]
     Cmd(String),
+    #[error("Forbidden: {0}")]
+    Forbidden(String),
+    #[error("Conflict: {0}")]
+    Conflict(String),
+    #[error("Not found: {0}")]
+    NotFound(String),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

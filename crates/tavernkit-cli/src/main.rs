@@ -8,10 +8,14 @@ use tavernkit_api::{build_router, ApiState};
 use tavernkit_core::{
     apply_live_book, build_branch, build_graph, check_project, export_live_book, sync_quick_notes,
 };
-use tavernkit_store::{archive_one_way, IndexStore};
+use tavernkit_store::{archive_one_way, run_skills, IndexStore, SkillsActionKind};
 
 #[derive(Parser)]
-#[command(name = "tavernkit", version, about = "Git-native layered worldbook compiler and RP asset governance toolkit")]
+#[command(
+    name = "tavernkit",
+    version,
+    about = "Git-native layered worldbook compiler and RP asset governance toolkit"
+)]
 struct Cli {
     #[command(subcommand)]
     cmd: Cmd,
@@ -57,16 +61,29 @@ enum Cmd {
         #[command(subcommand)]
         action: IndexAction,
     },
+    /// Manage declarative skills_sources (e.g. SkillPack) across multi-harness targets
+    Skills {
+        #[command(subcommand)]
+        action: SkillsAction,
+    },
     /// Start isomorphic axum REST backend (shared by standalone/Docker/ST server plugin)
     Serve {
-        #[arg(long, default_value = "127.0.0.1:18765")]
-        bind: SocketAddr,
+        /// Explicit bind address (overrides --host / --port, e.g. 0.0.0.0:7788)
+        #[arg(long)]
+        bind: Option<SocketAddr>,
+        #[arg(long, default_value = "127.0.0.1")]
+        host: String,
+        #[arg(long, default_value_t = 7788)]
+        port: u16,
         #[arg(long, default_value = ".")]
         workspace: PathBuf,
         #[arg(long)]
         db: Option<PathBuf>,
+        /// Optional Bearer API token for remote/LAN write protection (or env TAVERNKIT_API_TOKEN)
+        #[arg(long)]
+        token: Option<String>,
     },
-    /// Non-destructive one-way cloud archive mirror (GD/OD via rclone copy --backup-dir)
+    /// Manual non-destructive one-way cloud archive mirror (GD/OD via rclone copy --backup-dir)
     Archive {
         #[arg(long)]
         src: PathBuf,
@@ -93,7 +110,7 @@ enum LiveBookAction {
     },
     Apply {
         project: PathBuf,
-        #[arg(long)]
+        #[arg(long, alias = "input")]
         file: PathBuf,
     },
 }
@@ -104,15 +121,55 @@ enum IndexAction {
         project: PathBuf,
         #[arg(long, default_value = "main")]
         branch: String,
-        #[arg(long, default_value = ".runtime/tavernkit.db")]
+        #[arg(long, default_value = ".runtime/tavernkit.sqlite")]
         db: PathBuf,
     },
     Search {
         query: String,
-        #[arg(long, default_value = ".runtime/tavernkit.db")]
+        #[arg(long, default_value = ".runtime/tavernkit.sqlite")]
         db: PathBuf,
         #[arg(long, default_value_t = 20)]
         limit: usize,
+    },
+}
+
+#[derive(Subcommand)]
+enum SkillsAction {
+    /// Inspect configured skills_sources and verify every target (read-only)
+    Status {
+        #[arg(long, default_value = ".")]
+        workspace: PathBuf,
+        #[arg(long)]
+        id: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Sync skills_sources into all configured targets and verify
+    Sync {
+        #[arg(long, default_value = ".")]
+        workspace: PathBuf,
+        #[arg(long)]
+        id: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Verify all configured skills targets (exit 1 on drift)
+    Verify {
+        #[arg(long, default_value = ".")]
+        workspace: PathBuf,
+        #[arg(long)]
+        id: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Git pull --ff-only upstream skill repos, then sync and verify
+    Update {
+        #[arg(long, default_value = ".")]
+        workspace: PathBuf,
+        #[arg(long)]
+        id: Option<String>,
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -124,7 +181,30 @@ enum ToolchainAction {
 
 fn toolchain_cache_dir(name: &str) -> PathBuf {
     let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
-    PathBuf::from(home).join(".cache/tavernkit/toolchains").join(name)
+    PathBuf::from(home)
+        .join(".cache/tavernkit/toolchains")
+        .join(name)
+}
+
+fn print_skills_report(rep: &tavernkit_store::SkillsRunReport, as_json: bool) -> Result<(), Box<dyn std::error::Error>> {
+    if as_json {
+        println!("{}", serde_json::to_string_pretty(rep)?);
+    } else {
+        for src in &rep.sources {
+            println!(
+                "[SOURCE] {} @ {} ({} skills, lang={})",
+                src.id,
+                src.head,
+                src.upstream_skills.len(),
+                src.language
+            );
+            for t in &src.targets {
+                let tag = if t.ok { "PASS" } else { "FAIL" };
+                println!("  [{tag}] {} -> {} ({})", t.kind, t.path, t.detail);
+            }
+        }
+    }
+    Ok(())
 }
 
 #[tokio::main]
@@ -141,14 +221,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     rep.project, rep.entity_count, rep.branch_count, rep.errors, rep.warnings
                 );
                 for iss in &rep.issues {
-                    println!("  [{:?}] ({}) {} -> {}", iss.severity, iss.gate, iss.path, iss.message);
+                    println!(
+                        "  [{:?}] ({}) {} -> {}",
+                        iss.severity, iss.gate, iss.path, iss.message
+                    );
                 }
             }
             if rep.errors > 0 {
                 std::process::exit(1);
             }
         }
-        Cmd::Build { project, branch, out } => {
+        Cmd::Build {
+            project,
+            branch,
+            out,
+        } => {
             let res = build_branch(&project, &branch, &out)?;
             println!(
                 "[tavernkit build] project={} branch={} entities={} out={}",
@@ -159,7 +246,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             );
         }
         Cmd::LiveBook { action } => match action {
-            LiveBookAction::Export { project, branch, out } => {
+            LiveBookAction::Export {
+                project,
+                branch,
+                out,
+            } => {
                 let md = export_live_book(&project, &branch)?;
                 let target = out.unwrap_or_else(|| project.join("LIVE_BOOK.md"));
                 fs::write(&target, md)?;
@@ -184,7 +275,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 res.orphaned_sections
             );
         }
-        Cmd::Graph { project, branch, out } => {
+        Cmd::Graph {
+            project,
+            branch,
+            out,
+        } => {
             let g = build_graph(&project, &branch)?;
             let txt = serde_json::to_string_pretty(&g)?;
             if let Some(p) = out {
@@ -195,10 +290,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         Cmd::Index { action } => match action {
-            IndexAction::Rebuild { project, branch, db } => {
+            IndexAction::Rebuild {
+                project,
+                branch,
+                db,
+            } => {
                 let mut store = IndexStore::open(&db)?;
                 let n = store.rebuild_branch(&project, &branch)?;
-                println!("[tavernkit index rebuild] indexed {n} entities into {}", db.display());
+                println!(
+                    "[tavernkit index rebuild] indexed {n} entities into {}",
+                    db.display()
+                );
             }
             IndexAction::Search { query, db, limit } => {
                 let store = IndexStore::open(&db)?;
@@ -206,15 +308,55 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 println!("{}", serde_json::to_string_pretty(&hits)?);
             }
         },
-        Cmd::Serve { bind, workspace, db } => {
-            let db_path = db.unwrap_or_else(|| workspace.join(".runtime/tavernkit.db"));
-            let state = Arc::new(ApiState { workspace_root: workspace, db_path });
+        Cmd::Skills { action } => {
+            let (kind, ws, id, json) = match action {
+                SkillsAction::Status { workspace, id, json } => {
+                    (SkillsActionKind::Status, workspace, id, json)
+                }
+                SkillsAction::Sync { workspace, id, json } => {
+                    (SkillsActionKind::Sync, workspace, id, json)
+                }
+                SkillsAction::Verify { workspace, id, json } => {
+                    (SkillsActionKind::Verify, workspace, id, json)
+                }
+                SkillsAction::Update { workspace, id, json } => {
+                    (SkillsActionKind::Update, workspace, id, json)
+                }
+            };
+            let rep = run_skills(&ws, kind, id.as_deref())?;
+            print_skills_report(&rep, json)?;
+            if !rep.ok {
+                std::process::exit(1);
+            }
+        }
+        Cmd::Serve {
+            bind,
+            host,
+            port,
+            workspace,
+            db,
+            token,
+        } => {
+            let addr: SocketAddr = match bind {
+                Some(b) => b,
+                None => format!("{host}:{port}").parse()?,
+            };
+            let db_path = db.unwrap_or_else(|| workspace.join(".runtime/tavernkit.sqlite"));
+            let state = Arc::new(ApiState {
+                workspace_root: workspace,
+                db_path,
+                api_token: token.or_else(|| std::env::var("TAVERNKIT_API_TOKEN").ok()),
+            });
             let app = build_router(state);
-            let listener = tokio::net::TcpListener::bind(bind).await?;
-            println!("[tavernkit serve] listening on http://{bind}");
+            let listener = tokio::net::TcpListener::bind(addr).await?;
+            println!("[tavernkit serve] listening on http://{addr}");
             axum::serve(listener, app).await?;
         }
-        Cmd::Archive { src, remote, dry_run } => {
+        Cmd::Archive {
+            src,
+            remote,
+            dry_run,
+        } => {
             let res = archive_one_way(&src, &remote, dry_run)?;
             println!(
                 "[tavernkit archive] remote={} backup_dir={} dry_run={}",
@@ -224,7 +366,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Cmd::Toolchain { action } => match action {
             ToolchainAction::Status => {
                 let sd = toolchain_cache_dir("stagedog");
-                println!("stagedog: {}", if sd.exists() { sd.display().to_string() } else { "not installed (on-demand)".into() });
+                println!(
+                    "stagedog: {}",
+                    if sd.exists() {
+                        sd.display().to_string()
+                    } else {
+                        "not installed (on-demand)".into()
+                    }
+                );
             }
             ToolchainAction::Update { name } => {
                 if name != "stagedog" {
@@ -232,14 +381,24 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 let dir = toolchain_cache_dir("stagedog");
                 if dir.exists() {
-                    let st = Command::new("git").args(["-C", &dir.to_string_lossy(), "pull", "--ff-only"]).status()?;
+                    let st = Command::new("git")
+                        .args(["-C", &dir.to_string_lossy(), "pull", "--ff-only"])
+                        .status()?;
                     if !st.success() {
                         return Err("git pull failed for stagedog toolchain".into());
                     }
                 } else {
-                    if let Some(p) = dir.parent() { fs::create_dir_all(p)?; }
+                    if let Some(p) = dir.parent() {
+                        fs::create_dir_all(p)?;
+                    }
                     let st = Command::new("git")
-                        .args(["clone", "--depth", "1", "https://github.com/StageDog/tavern_helper_template.git", &dir.to_string_lossy()])
+                        .args([
+                            "clone",
+                            "--depth",
+                            "1",
+                            "https://github.com/StageDog/tavern_helper_template.git",
+                            &dir.to_string_lossy(),
+                        ])
                         .status()?;
                     if !st.success() {
                         return Err("git clone failed for stagedog toolchain".into());
