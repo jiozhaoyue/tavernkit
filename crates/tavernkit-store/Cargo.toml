@@ -1,0 +1,12 @@
+[package]
+name = "tavernkit-store"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+chrono = "0.4"
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+tavernkit-core = { path = "../tavernkit-core" }
+thiserror = "2"

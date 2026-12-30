@@ -1,0 +1,19 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --workspace
+      - name: Verify tavernkit-core purity (no HTTP/DB deps)
+        run: |
+          ! grep -E '(axum|sqlx|rusqlite|tokio)' crates/tavernkit-core/Cargo.toml
+      - name: Verify zero work-specific hardcoding
+        run: |
+          ! grep -rnE '(示例作品|示例角色甲|示例角色乙|示例角色丙|SampleWork)' crates/ adapters/
