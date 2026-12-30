@@ -13,7 +13,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tavernkit_core::{
     apply_live_book, build_branch, build_graph, check_project, export_live_book,
-    merge::list_branches, resolve_branch_entities, sync_quick_notes,
+    export_system_prompt, merge::list_branches, resolve_branch_entities, sync_quick_notes,
+    LayerFilter, PromptExportOptions,
 };
 use tavernkit_store::{
     archive_one_way, git_workspace_status, list_tree, list_workspace_manifest, mkdir_in_workspace,
@@ -54,6 +55,22 @@ pub struct BuildBody {
     pub branch: String,
     #[serde(default = "default_dist")]
     pub out: String,
+}
+
+#[derive(Deserialize)]
+pub struct ExportPromptBody {
+    #[serde(default = "default_main")]
+    pub branch: String,
+    #[serde(default)]
+    pub only_layers: Vec<String>,
+    #[serde(default)]
+    pub exclude_layers: Vec<String>,
+    #[serde(default)]
+    pub out_dir: Option<String>,
+    #[serde(default)]
+    pub filename: Option<String>,
+    #[serde(default)]
+    pub title: Option<String>,
 }
 
 fn default_dist() -> String {
@@ -229,6 +246,7 @@ pub fn build_router(state: Arc<ApiState>) -> Router {
         .route("/api/v1/projects/{project}/entities", get(get_entities))
         .route("/api/v1/projects/{project}/check", get(get_check))
         .route("/api/v1/projects/{project}/build", post(post_build))
+        .route("/api/v1/projects/{project}/export-prompt", post(post_export_prompt))
         .route("/api/v1/projects/{project}/graph", get(get_graph))
         .route("/api/v1/projects/{project}/live-book", get(get_live_book))
         .route("/api/v1/projects/{project}/live-book", put(put_live_book))
@@ -283,6 +301,7 @@ async fn openapi() -> impl IntoResponse {
             "/api/v1/projects/{project}/entities": { "get": { "summary": "List resolved entities for a branch" } },
             "/api/v1/projects/{project}/check": { "get": { "summary": "Run mechanical check gates" } },
             "/api/v1/projects/{project}/build": { "post": { "summary": "Compile branch worldbook artifacts into dist/" } },
+            "/api/v1/projects/{project}/export-prompt": { "post": { "summary": "Export layer-filtered System Instruction Markdown + manifest.json" } },
             "/api/v1/projects/{project}/graph": { "get": { "summary": "Compute non-hardcoded graph JSON" } },
             "/api/v1/projects/{project}/live-book": {
                 "get": { "summary": "Export LIVE_BOOK Markdown" },
@@ -745,5 +764,47 @@ async fn post_archive(
     match archive_one_way(&st.workspace_root, &resolved_remote, body.dry_run) {
         Ok(res) => (StatusCode::OK, Json(json!(res))).into_response(),
         Err(e) => store_err_response(e),
+    }
+}
+
+async fn post_export_prompt(
+    State(st): State<Arc<ApiState>>,
+    AxumPath(project): AxumPath<String>,
+    Json(body): Json<ExportPromptBody>,
+) -> impl IntoResponse {
+    let pdir = resolve_proj(&st.workspace_root, &project);
+    let out_dir = match body.out_dir {
+        Some(ref d) => {
+            let p = PathBuf::from(d);
+            if p.is_absolute() { p } else { st.workspace_root.join(p) }
+        }
+        None => st.workspace_root.join(".runtime/prompt-exports").join(&project),
+    };
+    let opts = PromptExportOptions {
+        branch: body.branch,
+        filter: LayerFilter {
+            only_layers: body.only_layers,
+            exclude_layers: body.exclude_layers,
+        },
+        prepend: None,
+        title: body.title,
+    };
+    match export_system_prompt(&pdir, &opts, &out_dir, body.filename.as_deref()) {
+        Ok(res) => (
+            StatusCode::OK,
+            Json(json!({
+                "out_file": res.out_file.display().to_string(),
+                "manifest_file": res.manifest_file.display().to_string(),
+                "manifest": res.manifest,
+            })),
+        )
+            .into_response(),
+        Err(e) => (
+            StatusCode::BAD_REQUEST,
+            Json(ErrorBody {
+                error: e.to_string(),
+            }),
+        )
+            .into_response(),
     }
 }

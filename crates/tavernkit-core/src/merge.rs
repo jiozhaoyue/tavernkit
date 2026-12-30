@@ -130,12 +130,85 @@ pub fn extract_display_name(data: &YamlValue, fallback: &str) -> String {
     fallback.to_string()
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct LayerFilter {
+    pub only_layers: Vec<String>,
+    pub exclude_layers: Vec<String>,
+}
+
+impl LayerFilter {
+    pub fn filter_stack(&self, stack: &[String]) -> Vec<String> {
+        stack
+            .iter()
+            .filter(|layer| {
+                if !self.only_layers.is_empty() && !self.only_layers.iter().any(|x| x == *layer) {
+                    return false;
+                }
+                if self.exclude_layers.iter().any(|x| x == *layer) {
+                    return false;
+                }
+                true
+            })
+            .cloned()
+            .collect()
+    }
+}
+
+fn resolve_workspace_node_dir(project_dir: &Path, node_id: &str) -> Option<PathBuf> {
+    let mut cur = Some(project_dir.to_path_buf());
+    for _ in 0..6 {
+        let dir = cur?;
+        let ws_file = dir.join("workspace.yaml");
+        if ws_file.is_file() {
+            if let Ok(raw) = fs::read_to_string(&ws_file) {
+                if let Ok(YamlValue::Mapping(map)) = serde_yaml::from_str::<YamlValue>(&raw) {
+                    if let Some(YamlValue::Sequence(nodes)) = map.get(YamlValue::String("nodes".into())) {
+                        for item in nodes {
+                            if let YamlValue::Mapping(nm) = item {
+                                let id_ok = nm
+                                    .get(YamlValue::String("id".into()))
+                                    .and_then(|v| v.as_str())
+                                    .map(|s| s.eq_ignore_ascii_case(node_id))
+                                    .unwrap_or(false);
+                                if id_ok {
+                                    if let Some(rel) = nm.get(YamlValue::String("path".into())).and_then(|v| v.as_str()) {
+                                        let mut p = dir.join(rel);
+                                        if let Some(sub) = nm.get(YamlValue::String("project_subpath".into())).and_then(|v| v.as_str()) {
+                                            p = p.join(sub);
+                                        }
+                                        if p.exists() {
+                                            return Some(p);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            return None;
+        }
+        cur = dir.parent().map(|p| p.to_path_buf());
+    }
+    None
+}
+
 pub fn resolve_branch_entities(
     project_dir: &Path,
     branch: &str,
 ) -> Result<(ProjectConfig, BranchConfig, Vec<EntityDoc>), CoreError> {
+    resolve_branch_entities_with_filter(project_dir, branch, &LayerFilter::default())
+}
+
+pub fn resolve_branch_entities_with_filter(
+    project_dir: &Path,
+    branch: &str,
+    filter: &LayerFilter,
+) -> Result<(ProjectConfig, BranchConfig, Vec<EntityDoc>), CoreError> {
     let cfg = load_project_config(project_dir)?;
-    let bcfg = load_branch_config(project_dir, branch)?;
+    let mut bcfg = load_branch_config(project_dir, branch)?;
+    let active_stack = filter.filter_stack(&bcfg.stack);
+    bcfg.stack = active_stack.clone();
 
     let excluded: BTreeSet<String> = bcfg.exclude_entities.iter().cloned().collect();
     let shared_dir = cfg
@@ -144,21 +217,43 @@ pub fn resolve_branch_entities(
         .map(|s| project_dir.join(s))
         .filter(|p| p.exists());
 
-    // Collect all candidate (domain, id) across project and shared
+    // Pre-resolve @node:layer roots referenced in active_stack
+    let mut node_roots: std::collections::BTreeMap<String, PathBuf> = std::collections::BTreeMap::new();
+    for layer in &active_stack {
+        if let Some(stripped) = layer.strip_prefix('@') {
+            if let Some((node_id, _)) = stripped.split_once(':') {
+                if !node_roots.contains_key(node_id) {
+                    if let Some(dir) = resolve_workspace_node_dir(project_dir, node_id) {
+                        node_roots.insert(node_id.to_string(), dir);
+                    }
+                }
+            }
+        }
+    }
+
+    // Collect all candidate (domain, id) across shared, project, external_roots, and @node roots
     let mut keys: Vec<(String, String)> = Vec::new();
     let mut seen = BTreeSet::new();
-    if let Some(ref sd) = shared_dir {
-        for (dom, id, _) in discover_entity_dirs(sd, &cfg.domains) {
+    let mut add_root = |root_dir: &Path| {
+        for (dom, id, _) in discover_entity_dirs(root_dir, &cfg.domains) {
             let full = format!("{dom}/{id}");
             if !excluded.contains(&full) && seen.insert((dom.clone(), id.clone())) {
                 keys.push((dom, id));
             }
         }
+    };
+
+    if let Some(ref sd) = shared_dir {
+        add_root(sd);
     }
-    for (dom, id, _) in discover_entity_dirs(project_dir, &cfg.domains) {
-        let full = format!("{dom}/{id}");
-        if !excluded.contains(&full) && seen.insert((dom.clone(), id.clone())) {
-            keys.push((dom, id));
+    add_root(project_dir);
+    for dir in node_roots.values() {
+        add_root(dir);
+    }
+    for rel in bcfg.external_roots.values() {
+        let p = project_dir.join(rel);
+        if p.exists() {
+            add_root(&p);
         }
     }
 
@@ -167,13 +262,17 @@ pub fn resolve_branch_entities(
         let mut merged: Option<YamlValue> = None;
         let mut sources = Vec::new();
 
-        for layer in &bcfg.stack {
+        for layer in &active_stack {
             let layer_path = if let Some(rest) = layer.strip_prefix("shared:") {
                 shared_dir
                     .as_ref()
                     .map(|sd| sd.join("entities").join(&dom).join(&id).join(format!("{rest}.yaml")))
-            } else if layer.starts_with('@') {
-                None
+            } else if let Some(stripped) = layer.strip_prefix('@') {
+                stripped.split_once(':').and_then(|(node_id, rest)| {
+                    node_roots
+                        .get(node_id)
+                        .map(|nd| nd.join("entities").join(&dom).join(&id).join(format!("{rest}.yaml")))
+                })
             } else if let Some((ext_key, rest)) = layer.split_once(':') {
                 bcfg.external_roots
                     .get(ext_key)

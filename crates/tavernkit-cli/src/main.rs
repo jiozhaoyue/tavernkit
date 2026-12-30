@@ -6,7 +6,8 @@ use std::process::Command;
 use std::sync::Arc;
 use tavernkit_api::{build_router, ApiState};
 use tavernkit_core::{
-    apply_live_book, build_branch, build_graph, check_project, export_live_book, sync_quick_notes,
+    apply_live_book, build_branch, build_graph, check_project, export_live_book,
+    export_system_prompt, sync_quick_notes, LayerFilter, PromptExportOptions,
 };
 use tavernkit_store::{archive_one_way, run_skills, IndexStore, SkillsActionKind};
 
@@ -36,6 +37,32 @@ enum Cmd {
         branch: String,
         #[arg(long, default_value = "dist")]
         out: PathBuf,
+    },
+    /// Export layer-filtered System Instruction Markdown (e.g. for Google AI Studio) + manifest.json
+    ExportPrompt {
+        project: PathBuf,
+        #[arg(long, default_value = "main")]
+        branch: String,
+        /// Comma-separated allowlist of stack layers to include
+        #[arg(long, value_delimiter = ',')]
+        only_layers: Vec<String>,
+        /// Comma-separated denylist of stack layers to exclude (e.g. base,layers/tv_s1,layers/movie_recap)
+        #[arg(long, value_delimiter = ',')]
+        exclude_layers: Vec<String>,
+        /// Optional Markdown/text file to prepend before the exported setting
+        #[arg(long)]
+        prepend: Option<PathBuf>,
+        /// Optional custom H1 heading
+        #[arg(long)]
+        title: Option<String>,
+        /// Output directory (e.g. <derived-root>/prompt-exports/...)
+        #[arg(long)]
+        out: PathBuf,
+        /// Output filename inside --out
+        #[arg(long)]
+        filename: Option<String>,
+        #[arg(long)]
+        json: bool,
     },
     /// Export or apply continuous readable/editable LIVE_BOOK.md
     LiveBook {
@@ -244,6 +271,40 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 res.manifest.entity_count,
                 res.out_dir.display()
             );
+        }
+        Cmd::ExportPrompt {
+            project,
+            branch,
+            only_layers,
+            exclude_layers,
+            prepend,
+            title,
+            out,
+            filename,
+            json,
+        } => {
+            let opts = PromptExportOptions {
+                branch,
+                filter: LayerFilter {
+                    only_layers: only_layers.into_iter().filter(|s| !s.trim().is_empty()).collect(),
+                    exclude_layers: exclude_layers.into_iter().filter(|s| !s.trim().is_empty()).collect(),
+                },
+                prepend,
+                title,
+            };
+            let res = export_system_prompt(&project, &opts, &out, filename.as_deref())?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&res)?);
+            } else {
+                println!(
+                    "[tavernkit export-prompt] out={} entities={} chars={} est_tokens={} active_layers={:?}",
+                    res.out_file.display(),
+                    res.manifest.entity_count,
+                    res.manifest.char_count,
+                    res.manifest.estimated_tokens,
+                    res.manifest.active_layers
+                );
+            }
         }
         Cmd::LiveBook { action } => match action {
             LiveBookAction::Export {
