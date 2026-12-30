@@ -1,0 +1,8 @@
+version: 1
+name: tavernkit
+license: MIT
+spec_root: .trellis/spec
+workspace_root: .trellis/workspace
+checks:
+  - cargo check --workspace
+  - cargo test --workspace
