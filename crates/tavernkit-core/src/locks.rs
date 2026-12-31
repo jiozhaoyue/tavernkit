@@ -364,7 +364,7 @@ mod tests {
     fn test_yaml_key_and_md_block_lock_lifecycle() {
         let dir = tempdir().unwrap();
         let yaml_path = dir.path().join("base.yaml");
-        fs::write(&yaml_path, "角色标识:\n  全名: 示例角色甲\n  备注: 可改\n").unwrap();
+        fs::write(&yaml_path, "角色标识:\n  全名: 测试角色甲\n  备注: 可改\n").unwrap();
         let md_path = dir.path().join("notes.md");
         fs::write(
             &md_path,
@@ -377,7 +377,7 @@ mod tests {
         assert!(verify_locks(dir.path()).unwrap().is_empty());
 
         // Editing unlocked field passes
-        fs::write(&yaml_path, "角色标识:\n  全名: 示例角色甲\n  备注: 已改\n").unwrap();
+        fs::write(&yaml_path, "角色标识:\n  全名: 测试角色甲\n  备注: 已改\n").unwrap();
         assert!(verify_locks(dir.path()).unwrap().is_empty());
 
         // Editing locked field fails

@@ -26,7 +26,7 @@
 ### 2.3 零命令行手机解锁协议（`UNLOCK_REQUESTS.md`）
 手机编辑器在项目根目录 `UNLOCK_REQUESTS.md` 写入并勾选：
 ```markdown
-- [x] unlock: L-btr-001 修正原作第 1 卷细节
+- [x] unlock: L-work-001 修正原作第 1 卷细节
 ```
 回到电脑端（或 CI/服务端）执行 `tavernkit lock-check <project> --consume-requests`，自动将对应锁置为 `unlocked` 并将该行标记为 `[CONSUMED]`。
 
@@ -40,8 +40,8 @@
 ### 3.2 上游优先分拣协议（`tavernkit triage`）
 笔记行使用轻量双标签区分「观察出处」与「真实起源层」：
 ```markdown
-- [ ] `@gotoh_hitori` `#src:tv:ep04` `#origin:manga?` 吉他英雄账号细节
-- [ ] `@ijichi_nijika` `#src:tv:ep08` `#origin:tv_only` 演出前后台加戏对白
+- [ ] `@char_alpha` `#src:tv:ep04` `#origin:manga?` 关键道具背景细节
+- [ ] `@char_beta` `#src:tv:ep08` `#origin:tv_only` 演出前后台加戏对白
 ```
 `tavernkit triage <project>` 扫描 `QUICK_NOTES.md` 与 `notes/*.md`，比对 `base.yaml` 与 `*manga*` 层语料，自动归类为：
 - `manga_existing`：漫画/基底已存在，仅补 `provenance` 并在 TV 有演出差异时写 1 行增量；

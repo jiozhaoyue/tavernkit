@@ -200,17 +200,17 @@ mod tests {
     #[test]
     fn test_triage_classifies_manga_and_tv_notes() {
         let dir = tempdir().unwrap();
-        fs::create_dir_all(dir.path().join("entities/characters/gotoh_hitori")).unwrap();
+        fs::create_dir_all(dir.path().join("entities/characters/char_alpha")).unwrap();
         fs::write(
-            dir.path().join("entities/characters/gotoh_hitori/base.yaml"),
-            "角色标识:\n  全名: 示例角色甲\n背景: 吉他英雄账号细节\n",
+            dir.path().join("entities/characters/char_alpha/base.yaml"),
+            "角色标识:\n  全名: 测试角色甲\n背景: 核心道具背景细节\n",
         )
         .unwrap();
         fs::write(
             dir.path().join("QUICK_NOTES.md"),
-            "- [ ] `@gotoh_hitori` `#src:tv:ep04` `#origin:manga?` 吉他英雄账号细节\n\
-             - [ ] `@gotoh_hitori` `#src:tv:ep08` `#origin:tv_only` 演出前后台加戏\n\
-             - [ ] `@gotoh_hitori` `#src:tv:ep05` `#origin:unknown` 待核实台词\n",
+            "- [ ] `@char_alpha` `#src:tv:ep04` `#origin:manga?` 核心道具背景细节\n\
+             - [ ] `@char_alpha` `#src:tv:ep08` `#origin:tv_only` 演出前后台加戏\n\
+             - [ ] `@char_alpha` `#src:tv:ep05` `#origin:unknown` 待核实台词\n",
         )
         .unwrap();
 
