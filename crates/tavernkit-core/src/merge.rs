@@ -54,17 +54,74 @@ pub fn load_branch_config(project_dir: &Path, branch: &str) -> Result<BranchConf
     serde_yaml::from_str(&raw).map_err(|e| CoreError::Yaml(p, e))
 }
 
+fn is_disable_marker(v: &YamlValue) -> bool {
+    match v {
+        YamlValue::Null => true,
+        YamlValue::String(s) if s.trim() == "$disable" => true,
+        YamlValue::Mapping(m) => matches!(
+            m.get(YamlValue::String("$disable".into())),
+            Some(YamlValue::Bool(true))
+        ),
+        _ => false,
+    }
+}
+
+fn is_list_operator_map(m: &Mapping) -> bool {
+    m.contains_key(YamlValue::String("$replace".into()))
+        || m.contains_key(YamlValue::String("$remove".into()))
+        || m.contains_key(YamlValue::String("$append".into()))
+}
+
+fn apply_list_operators(mut base_seq: Vec<YamlValue>, ops: &Mapping) -> YamlValue {
+    if let Some(YamlValue::Sequence(rep)) = ops.get(YamlValue::String("$replace".into())) {
+        base_seq = rep.clone();
+    }
+    if let Some(YamlValue::Sequence(rem)) = ops.get(YamlValue::String("$remove".into())) {
+        base_seq.retain(|item| !rem.iter().any(|r| r == item));
+    }
+    if let Some(YamlValue::Sequence(app)) = ops.get(YamlValue::String("$append".into())) {
+        for item in app {
+            base_seq.push(item.clone());
+        }
+    }
+    YamlValue::Sequence(base_seq)
+}
+
 pub fn merge_values(base: YamlValue, patch: YamlValue) -> YamlValue {
+    if is_disable_marker(&patch) {
+        return YamlValue::Null;
+    }
     match (base, patch) {
         (YamlValue::Mapping(mut b), YamlValue::Mapping(p)) => {
             for (k, v) in p {
+                if is_disable_marker(&v) {
+                    b.remove(&k);
+                    continue;
+                }
                 if let Some(existing) = b.remove(&k) {
-                    b.insert(k, merge_values(existing, v));
+                    let merged = merge_values(existing, v);
+                    if !matches!(merged, YamlValue::Null) {
+                        b.insert(k, merged);
+                    }
+                } else if let YamlValue::Mapping(ref op_map) = v {
+                    if is_list_operator_map(op_map) {
+                        b.insert(k, apply_list_operators(Vec::new(), op_map));
+                    } else {
+                        b.insert(k, v);
+                    }
                 } else {
                     b.insert(k, v);
                 }
             }
             YamlValue::Mapping(b)
+        }
+        (YamlValue::Sequence(base_seq), YamlValue::Mapping(op_map))
+            if is_list_operator_map(&op_map) =>
+        {
+            apply_list_operators(base_seq, &op_map)
+        }
+        (_, YamlValue::Mapping(op_map)) if is_list_operator_map(&op_map) => {
+            apply_list_operators(Vec::new(), &op_map)
         }
         (_, patch_val) => patch_val,
     }
@@ -413,4 +470,54 @@ pub fn list_branches(project_dir: &Path) -> Vec<String> {
 #[allow(dead_code)]
 fn _empty_mapping() -> Mapping {
     Mapping::new()
+}
+
+#[cfg(test)]
+mod merge_operator_tests {
+    use super::*;
+
+    #[test]
+    fn test_merge_list_operators_and_disable() {
+        let base: YamlValue = serde_yaml::from_str(
+            r#"
+tags:
+  - manga
+  - ep01
+  - old_tag
+notes: keep
+obsolete: drop_me
+obsolete2: drop_me_too
+"#,
+        )
+        .unwrap();
+        let patch: YamlValue = serde_yaml::from_str(
+            r#"
+tags:
+  $remove:
+    - old_tag
+  $append:
+    - tv_s1
+obsolete: null
+obsolete2: "$disable"
+replaced:
+  $replace:
+    - x
+    - y
+"#,
+        )
+        .unwrap();
+        let merged = merge_values(base, patch);
+        let map = merged.as_mapping().unwrap();
+        let tags = map.get(YamlValue::String("tags".into())).unwrap().as_sequence().unwrap();
+        let tag_strs: Vec<&str> = tags.iter().map(|v| v.as_str().unwrap()).collect();
+        assert_eq!(tag_strs, vec!["manga", "ep01", "tv_s1"]);
+        assert!(map.get(YamlValue::String("obsolete".into())).is_none());
+        assert!(map.get(YamlValue::String("obsolete2".into())).is_none());
+        assert_eq!(
+            map.get(YamlValue::String("notes".into())).unwrap().as_str(),
+            Some("keep")
+        );
+        let rep = map.get(YamlValue::String("replaced".into())).unwrap().as_sequence().unwrap();
+        assert_eq!(rep.len(), 2);
+    }
 }

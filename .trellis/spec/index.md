@@ -25,3 +25,5 @@
 1. 新增需求或修复缺陷前，先在 [capabilities.md](capabilities.md) 检索永久 ID，确认属于已有扩展、漂移修复或全新能力。
 2. 探索期构想先落 `.trellis/research/`，定案且经代码与测试证实后再升格到 `.trellis/spec/` 与 `docs/`。
 3. 本仓严格保持通用工具定位，严禁硬编码具体作品名或特定受限题材词。
+
+- [多端创作、细颗粒度锁定与原著媒介叠层规范](../../docs/architecture/authoring-lock-and-media-layers.md) — 双锚定行/字段锁、两步解锁、`manga -> tv` 笔记分拣与逻辑项目 `.code-workspace`

@@ -95,6 +95,7 @@ pub fn apply_live_book(project_dir: &Path, live_book_path: &Path) -> Result<Live
         checked += 1;
         let old = fs::read_to_string(&target).unwrap_or_default();
         if old.trim_end() != body.trim_end() {
+            crate::locks::verify_pending_file_write(project_dir, &rel, &body)?;
             pending.push((target, rel, body));
         }
     }

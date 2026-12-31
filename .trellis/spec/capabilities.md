@@ -12,7 +12,7 @@
 | `TK-CORE-001` | YAML 字典递归深合并与多分支叠层解析 | `verified` | `crates/tavernkit-core/src/merge.rs` | 已支持 `shared:`、`@node:layer`、`external_roots` 与顺序叠层 |
 | `TK-CORE-002` | 两类媒介叠层与 `LayerFilter` | `verified` | `crates/tavernkit-core/src/merge.rs`、`prompt_export.rs` | 支持 `--only-layers` / `--exclude-layers` 导出紧凑提示词 |
 | `TK-CORE-003` | 机械检查门禁（YAML / 禁词 / 纯原著零 `{{user}}` / SFW 隔离） | `verified` | `tavernkit check`、`check.rs` | 已实测大型作品仓样板（50 实体 0 错）与通用模块样板（7 实体 0 错） |
-| `TK-CORE-004` | 列表合并算子（`$replace / $remove / $append`）与 `null / $disable` 删除语义 | `drift` | `crates/tavernkit-core/src/merge.rs:57-71` | `merge_values()` 当前仅对字典递归合并，其余类型直接整值替换；父仓文档已声明这些算子 |
+| `TK-CORE-004` | 列表合并算子（`$replace / $remove / $append`）与 `null / $disable` 删除语义 | `verified` | `crates/tavernkit-core/src/merge.rs` | 已实装 `$replace/$remove/$append` 与 `null/$disable` 删除语义并通过单测 |
 | `TK-CORE-005` | `stages/` 与 `branches/` 独立实体目录自动发现 | `drift` | `crates/tavernkit-core/src/merge.rs:102-105` | `discover_entity_dirs()` 当前仅检查 `base.yaml`、`nsfw.yaml`、`layers/` |
 | `TK-CORE-006` | `BranchConfig` 分支时间字段（`fork_at / merge_at / timeline_stage / sync_anchors`） | `drift` | `crates/tavernkit-core/src/model.rs:58-70` | 结构体当前仅含 `description / extends / stack / exclude_entities / external_roots` |
 | `TK-CORE-007` | 通用属性卡 + 常数公理静态冲突校验器 | `planned` | 见 [orthogonal-composition-engine.md](../../docs/architecture/orthogonal-composition-engine.md) | 待立项实现，校验资源槽位互斥、几何可达、支撑守恒与优先级 |
@@ -25,6 +25,8 @@
 | `TK-IO-002` | `LIVE_BOOK.md` 锚点导出与回写 | `verified` | `tavernkit live-book` | HTML 注释锚点双向往返 YAML |
 | `TK-IO-003` | `dist/` 产物矩阵编译 | `verified` | `tavernkit build` | 输出 `worldbook` / `LIVE_BOOK` / `compact` / `graph` / `manifest` |
 | `TK-IO-004` | 单/双分支字段级 Diff 报告导出 | `planned` | 拟挂 `tavernkit diff` | 服务可视化检查器与分支合并审查 |
+| `TK-IO-005` | 媒介笔记归属预检器（`#src:` / `#origin:` → `manga` / `tv` 分拣） | `verified` | `tavernkit triage`、`triage.rs` | 扫描 `QUICK_NOTES.md` 与 `notes/*.md`，比对漫画基底自动分流 |
+| `TK-LOCK-001` | 双锚定细颗粒度锁引擎（`yaml_key` / `md_block` / `line_range` + `UNLOCK_REQUESTS.md`） | `verified` | `tavernkit lock/unlock/lock-check`、`locks.rs` | 已接入 `check` (`lock_guard`) 与 `live-book apply` 写前拦截 |
 
 ## 三、图谱与关系模型（`TK-GRAPH-*`）
 
@@ -45,6 +47,7 @@
 | `TK-STORE-004` | 手动单向非破坏性云归档（`rclone copy --backup-dir`） | `verified` | `tavernkit archive`、`sync.rs` | 严禁定时任务与 `bisync` |
 | `TK-API-001` | `axum` REST `/api/v1/*` + 可选 Bearer 鉴权 + OpenAPI 3.1 | `verified` | `crates/tavernkit-api/src/lib.rs` | 与薄壳 ST Server Plugin 共用后端 |
 | `TK-OPS-001` | 可选外部工具链拉取（StageDog 按需缓存） | `verified` | `tavernkit toolchain` | 零核心 Node 依赖 |
+| `TK-OPS-002` | 逻辑项目多根编辑器工作区生成（`.code-workspace`） | `verified` | `tavernkit workspace emit-editor`、`workspace_editor.rs` | 聚合主仓、四分面与上游依赖并自动只读保护 `originals/` 与锁账本 |
 
 ## 五、前端（`TK-UI-*`）
 

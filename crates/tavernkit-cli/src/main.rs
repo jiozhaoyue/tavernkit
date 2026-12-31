@@ -6,8 +6,9 @@ use std::process::Command;
 use std::sync::Arc;
 use tavernkit_api::{build_router, ApiState};
 use tavernkit_core::{
-    apply_live_book, build_branch, build_graph, check_project, export_live_book,
-    export_system_prompt, sync_quick_notes, LayerFilter, PromptExportOptions,
+    apply_live_book, build_branch, build_graph, check_project, consume_unlock_requests,
+    emit_editor_workspace, export_live_book, export_system_prompt, lock_target, sync_quick_notes,
+    triage_notes, unlock_target, verify_locks, LayerFilter, LockKind, PromptExportOptions,
 };
 use tavernkit_store::{archive_one_way, run_skills, IndexStore, SkillsActionKind};
 
@@ -123,6 +124,63 @@ enum Cmd {
     Toolchain {
         #[command(subcommand)]
         action: ToolchainAction,
+    },
+    /// Lock a YAML key path, Markdown @lock block, or line range in .tavernkit/locks.yaml
+    Lock {
+        project: PathBuf,
+        #[arg(long)]
+        id: String,
+        #[arg(long)]
+        file: String,
+        /// yaml-key | md-block | line-range
+        #[arg(long, default_value = "yaml-key")]
+        kind: String,
+        #[arg(long)]
+        selector: String,
+        #[arg(long, default_value = "")]
+        reason: String,
+    },
+    /// Unlock a previously locked target by ID (required before editing locked content)
+    Unlock {
+        project: PathBuf,
+        #[arg(long)]
+        id: String,
+        #[arg(long, default_value = "")]
+        reason: String,
+    },
+    /// Verify active locks (optionally consuming checked items from UNLOCK_REQUESTS.md first)
+    LockCheck {
+        project: PathBuf,
+        #[arg(long)]
+        consume_requests: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Pre-check QUICK_NOTES.md / notes/*.md tagged with #src: and #origin: for manga/tv layering
+    Triage {
+        project: PathBuf,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Workspace-level logical unit commands (e.g. emit multi-root .code-workspace files)
+    Workspace {
+        #[command(subcommand)]
+        action: WorkspaceAction,
+    },
+}
+
+#[derive(Subcommand)]
+enum WorkspaceAction {
+    /// Emit multi-root .code-workspace files for logical units (main + facets + dependencies)
+    EmitEditor {
+        #[arg(long, default_value = ".")]
+        workspace: PathBuf,
+        #[arg(long)]
+        unit: Option<String>,
+        #[arg(long)]
+        all: bool,
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -466,6 +524,110 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
                 println!("[tavernkit toolchain] stagedog ready at {}", dir.display());
+            }
+        },
+        Cmd::Lock {
+            project,
+            id,
+            file,
+            kind,
+            selector,
+            reason,
+        } => {
+            let lock_kind = match kind.as_str() {
+                "yaml-key" | "yaml_key" => LockKind::YamlKey,
+                "md-block" | "md_block" => LockKind::MdBlock,
+                "line-range" | "line_range" => LockKind::LineRange,
+                other => return Err(format!("Unsupported lock kind: {other}").into()),
+            };
+            let entry = lock_target(&project, &id, &file, lock_kind, &selector, &reason)?;
+            println!(
+                "[tavernkit lock] id={} file={} selector={} sha256={}",
+                entry.id, entry.file, entry.selector, entry.sha256
+            );
+        }
+        Cmd::Unlock {
+            project,
+            id,
+            reason,
+        } => {
+            let entry = unlock_target(&project, &id, &reason)?;
+            println!(
+                "[tavernkit unlock] id={} status={:?} reason={}",
+                entry.id, entry.status, entry.reason
+            );
+        }
+        Cmd::LockCheck {
+            project,
+            consume_requests,
+            json,
+        } => {
+            let consumed = if consume_requests {
+                consume_unlock_requests(&project, None)?
+            } else {
+                Vec::new()
+            };
+            let violations = verify_locks(&project)?;
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "consumed_unlock_requests": consumed,
+                        "violations": violations,
+                    }))?
+                );
+            } else {
+                if !consumed.is_empty() {
+                    println!("[tavernkit lock-check] consumed unlock requests: {consumed:?}");
+                }
+                println!("[tavernkit lock-check] violations={}", violations.len());
+                for v in &violations {
+                    println!("  [FAIL] {} ({} [{}]) -> {}", v.id, v.file, v.selector, v.message);
+                }
+            }
+            if !violations.is_empty() {
+                std::process::exit(1);
+            }
+        }
+        Cmd::Triage { project, json } => {
+            let rep = triage_notes(&project)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&rep)?);
+            } else {
+                println!(
+                    "[tavernkit triage] project={} files={} items={}",
+                    rep.project,
+                    rep.scanned_files.len(),
+                    rep.total_items
+                );
+                for it in &rep.items {
+                    println!(
+                        "  [{:?}] {}:{} src={:?} origin={:?} -> {}",
+                        it.verdict, it.source_file, it.line, it.src_tag, it.origin_tag, it.recommendation
+                    );
+                }
+            }
+        }
+        Cmd::Workspace { action } => match action {
+            WorkspaceAction::EmitEditor {
+                workspace,
+                unit,
+                all,
+                json,
+            } => {
+                let emitted = emit_editor_workspace(&workspace, unit.as_deref(), all)?;
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&emitted)?);
+                } else {
+                    for e in &emitted {
+                        println!(
+                            "[tavernkit workspace emit-editor] unit={} folders={} out={}",
+                            e.unit_id,
+                            e.folder_count,
+                            e.output_file.display()
+                        );
+                    }
+                }
             }
         },
     }

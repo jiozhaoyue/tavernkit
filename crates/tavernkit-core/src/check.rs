@@ -159,6 +159,18 @@ pub fn check_project(project_dir: &Path) -> Result<CheckReport, CoreError> {
         }
     }
 
+    // 3. Fine-grained lock ledger verification (TK-LOCK-001)
+    if let Ok(violations) = crate::locks::verify_locks(project_dir) {
+        for v in violations {
+            issues.push(CheckIssue {
+                severity: Severity::Error,
+                gate: "lock_guard".into(),
+                path: format!("{} [{}]", v.file, v.selector),
+                message: format!("[{}] {}", v.id, v.message),
+            });
+        }
+    }
+
     let errors = issues.iter().filter(|i| i.severity == Severity::Error).count();
     let warnings = issues.iter().filter(|i| i.severity == Severity::Warning).count();
 

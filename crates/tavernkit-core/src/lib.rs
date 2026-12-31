@@ -2,6 +2,9 @@ pub mod build;
 pub mod check;
 pub mod graph;
 pub mod live_book;
+pub mod locks;
+pub mod triage;
+pub mod workspace_editor;
 pub mod merge;
 pub mod model;
 pub mod prompt_export;
@@ -21,3 +24,9 @@ pub use prompt_export::{
     PromptExportOutput,
 };
 pub use quick_notes::{sync_quick_notes, QuickNotesSyncResult};
+pub use locks::{
+    consume_unlock_requests, load_lock_ledger, lock_target, unlock_target, verify_locks,
+    LockEntry, LockKind, LockLedger, LockStatus, LockViolation,
+};
+pub use triage::{triage_notes, TriageItem, TriageReport, TriageVerdict};
+pub use workspace_editor::{emit_editor_workspace, EmittedWorkspace};
