@@ -1,0 +1,161 @@
+{
+  "viewports": [
+    {
+      "name": "desktop-1440",
+      "view": "entities",
+      "width": 1440,
+      "height": 900,
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "overflowX": false,
+      "headerHeight": 48,
+      "bodyTextLen": 226,
+      "screenshot": "tests/ui_audit/desktop-1440-entities.png"
+    },
+    {
+      "name": "desktop-1440",
+      "view": "datasets",
+      "width": 1440,
+      "height": 900,
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "overflowX": false,
+      "headerHeight": 48,
+      "bodyTextLen": 216,
+      "screenshot": "tests/ui_audit/desktop-1440-datasets.png"
+    },
+    {
+      "name": "desktop-1440",
+      "view": "files",
+      "width": 1440,
+      "height": 900,
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "overflowX": false,
+      "headerHeight": 48,
+      "bodyTextLen": 96,
+      "screenshot": "tests/ui_audit/desktop-1440-files.png"
+    },
+    {
+      "name": "laptop-1280",
+      "view": "entities",
+      "width": 1280,
+      "height": 720,
+      "scrollWidth": 1280,
+      "clientWidth": 1280,
+      "overflowX": false,
+      "headerHeight": 48,
+      "bodyTextLen": 226,
+      "screenshot": "tests/ui_audit/laptop-1280-entities.png"
+    },
+    {
+      "name": "laptop-1280",
+      "view": "files",
+      "width": 1280,
+      "height": 720,
+      "scrollWidth": 1280,
+      "clientWidth": 1280,
+      "overflowX": false,
+      "headerHeight": 48,
+      "bodyTextLen": 96,
+      "screenshot": "tests/ui_audit/laptop-1280-files.png"
+    },
+    {
+      "name": "tablet-1024",
+      "view": "entities",
+      "width": 1024,
+      "height": 768,
+      "scrollWidth": 1024,
+      "clientWidth": 1024,
+      "overflowX": false,
+      "headerHeight": 48,
+      "bodyTextLen": 226,
+      "screenshot": "tests/ui_audit/tablet-1024-entities.png"
+    },
+    {
+      "name": "tablet-1024",
+      "view": "datasets",
+      "width": 1024,
+      "height": 768,
+      "scrollWidth": 1024,
+      "clientWidth": 1024,
+      "overflowX": false,
+      "headerHeight": 48,
+      "bodyTextLen": 216,
+      "screenshot": "tests/ui_audit/tablet-1024-datasets.png"
+    },
+    {
+      "name": "tablet-1024",
+      "view": "files",
+      "width": 1024,
+      "height": 768,
+      "scrollWidth": 1024,
+      "clientWidth": 1024,
+      "overflowX": false,
+      "headerHeight": 48,
+      "bodyTextLen": 96,
+      "screenshot": "tests/ui_audit/tablet-1024-files.png"
+    },
+    {
+      "name": "tablet-768",
+      "view": "entities",
+      "width": 768,
+      "height": 1024,
+      "scrollWidth": 768,
+      "clientWidth": 768,
+      "overflowX": false,
+      "headerHeight": 48,
+      "bodyTextLen": 171,
+      "screenshot": "tests/ui_audit/tablet-768-entities.png"
+    },
+    {
+      "name": "tablet-768",
+      "view": "files",
+      "width": 768,
+      "height": 1024,
+      "scrollWidth": 768,
+      "clientWidth": 768,
+      "overflowX": false,
+      "headerHeight": 48,
+      "bodyTextLen": 38,
+      "screenshot": "tests/ui_audit/tablet-768-files.png"
+    },
+    {
+      "name": "mobile-390",
+      "view": "entities",
+      "width": 390,
+      "height": 844,
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "overflowX": false,
+      "headerHeight": 48,
+      "bodyTextLen": 158,
+      "screenshot": "tests/ui_audit/mobile-390-entities.png"
+    },
+    {
+      "name": "mobile-390",
+      "view": "datasets",
+      "width": 390,
+      "height": 844,
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "overflowX": false,
+      "headerHeight": 48,
+      "bodyTextLen": 154,
+      "screenshot": "tests/ui_audit/mobile-390-datasets.png"
+    },
+    {
+      "name": "mobile-390",
+      "view": "files",
+      "width": 390,
+      "height": 844,
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "overflowX": false,
+      "headerHeight": 48,
+      "bodyTextLen": 25,
+      "screenshot": "tests/ui_audit/mobile-390-files.png"
+    }
+  ],
+  "consoleErrors": []
+}
