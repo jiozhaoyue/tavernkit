@@ -31,6 +31,7 @@
 
 - [分支 DAG 与全仓图谱契约草案](../research/branch-dag-and-graph.md)
 - [通用属性卡与公理静态检查器草案](../research/orthogonal-axiom-checker.md)
+- [反例记录：`3dd19bb` 废止 `ui/` 实现](../research/frontend-anti-pattern-3dd19bb.md)
 
 ## 使用纪律
 

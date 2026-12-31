@@ -27,4 +27,4 @@
 ## 3. Next Phase Focus
 
 1. Bilingual atomic Markdown documentation site (`docs/{en,zh}/`) built with VitePress and published via GitHub Pages (strictly public, domain-neutral content).
-2. `tavernkit/ui/` high-density three-pane workbench (Vue 3 + Vite + Pinia + Tailwind + Reka UI + TanStack Table + Zod + Vue Flow lazy-loaded) wired to the real `/api/v1/*` backend with explicit state machines and multi-viewport visual verification.
+2. `ui/` redesign pending dedicated Frontend Framework Grill (the `3dd19bb` prototype was rejected, removed, and recorded as an anti-pattern in `.trellis/research/frontend-anti-pattern-3dd19bb.md`).
