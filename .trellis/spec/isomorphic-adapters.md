@@ -14,4 +14,4 @@
   2. `getAuthToken`
   3. `getHostContext`
   4. `quickCapture`
-- Frontend framework & design system will be selected in a dedicated Phase 2 Grill (zero hand-crafted SVG/HTML/AI-default styling).
+- Frontend framework & template baseline approved via Frontend Framework Grill: `satnaing/shadcn-admin` (React 19 + Vite + `shadcn/ui` + Radix + TanStack Table/Router/Query + `cmdk` + `sonner`) with Studio Admin dark surface tokens and `file-manager`/`infrastructure` layouts, plus lazy-loaded `@xyflow/react` and `Monaco Editor` (following `WEB-UI-04`).
