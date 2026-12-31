@@ -16,4 +16,4 @@
 
 ## Non-Destructive Cloud Archiving (`tavernkit sync archive`)
 - Git private monorepo + submodules is the sole bidirectional sync bus.
-- Google Drive (`gd:`) & OneDrive (`od:`) receive one-way `rclone copy` / `--backup-dir _history/YYYY-MM-DD/` mirrors (never `rclone bisync`, never silent deletes).
+- Configured cloud remotes receive one-way `rclone copy --backup-dir <remote>_history/YYYY-MM-DD/` mirrors (never `rclone bisync`, never silent deletes).

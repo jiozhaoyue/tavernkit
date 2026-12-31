@@ -59,6 +59,7 @@ pub struct TreeNode {
     pub is_dir: bool,
     pub size: u64,
     pub readonly: bool,
+    pub write_state: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub children: Option<Vec<TreeNode>>,
 }
@@ -70,6 +71,7 @@ pub struct FileContent {
     pub size: usize,
     pub sha256: String,
     pub readonly: bool,
+    pub write_state: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -121,16 +123,46 @@ pub fn list_workspace_manifest(ws_root: &Path) -> Result<WorkspaceManifest, Stor
     Ok(serde_yaml::from_str(&raw)?)
 }
 
-fn normalize_rel_path(rel: &str) -> Result<PathBuf, StoreError> {
+fn is_sensitive_segment(seg: &str) -> bool {
+    let low = seg.to_ascii_lowercase();
+    if matches!(
+        low.as_str(),
+        ".git" | ".env" | "worker.env" | ".npmrc" | ".netrc" | "id_rsa" | "id_ed25519" | "credentials"
+    ) {
+        return true;
+    }
+    low.starts_with(".env.")
+        || low.starts_with("credentials.")
+        || low.starts_with("secrets.")
+        || low.starts_with("id_rsa.")
+        || low.starts_with("id_ed25519.")
+        || low.ends_with(".key")
+        || low.ends_with(".pem")
+        || low.ends_with(".p12")
+        || low.ends_with(".pfx")
+}
+
+/// Validate and normalize a workspace-relative path, rejecting traversal and sensitive files.
+pub fn normalize_rel_path(rel: &str) -> Result<PathBuf, StoreError> {
+    if rel.contains('\0') {
+        return Err(StoreError::Forbidden("NUL byte in path is forbidden".into()));
+    }
     let trimmed = rel.trim().trim_start_matches('/');
+    if Path::new(rel.trim()).is_absolute() {
+        return Err(StoreError::Forbidden(format!(
+            "absolute path forbidden: {rel}"
+        )));
+    }
     let p = Path::new(trimmed);
     let mut clean = PathBuf::new();
     for comp in p.components() {
         match comp {
             Component::Normal(seg) => {
                 let s = seg.to_string_lossy();
-                if s == ".git" {
-                    return Err(StoreError::Forbidden(".git access is forbidden".into()));
+                if is_sensitive_segment(&s) {
+                    return Err(StoreError::Forbidden(format!(
+                        "access to sensitive path segment '{s}' is forbidden"
+                    )));
                 }
                 clean.push(seg);
             }
@@ -146,25 +178,111 @@ fn normalize_rel_path(rel: &str) -> Result<PathBuf, StoreError> {
 }
 
 pub fn is_readonly_rel(rel: &Path) -> bool {
-    rel.components().any(|c| {
-        matches!(c, Component::Normal(s) if s.to_string_lossy().eq_ignore_ascii_case("originals"))
-    })
+    let segs: Vec<String> = rel
+        .components()
+        .filter_map(|c| match c {
+            Component::Normal(s) => Some(s.to_string_lossy().to_ascii_lowercase()),
+            _ => None,
+        })
+        .collect();
+    if segs.iter().any(|s| s == "originals") {
+        return true;
+    }
+    // Protect lock ledgers from direct overwrite/delete via generic file API.
+    if segs.windows(2).any(|w| w[0] == ".tavernkit" && w[1] == "locks.yaml") {
+        return true;
+    }
+    false
 }
 
-fn resolve_checked(ws_root: &Path, rel: &str) -> Result<(PathBuf, PathBuf), StoreError> {
+/// Resolve a relative path against `ws_root`, canonicalizing the deepest existing ancestor
+/// so newly created files cannot escape via a parent-directory symlink.
+pub fn resolve_checked(ws_root: &Path, rel: &str) -> Result<(PathBuf, PathBuf), StoreError> {
     let clean_rel = normalize_rel_path(rel)?;
     let root_canon = fs::canonicalize(ws_root)?;
     let target = root_canon.join(&clean_rel);
-    if target.exists() {
-        let target_canon = fs::canonicalize(&target)?;
-        if !target_canon.starts_with(&root_canon) {
-            return Err(StoreError::Forbidden("symlink escapes workspace root".into()));
+
+    // Reject dangling symlinks at target or intermediate segments pointing outside root.
+    let mut probe = root_canon.clone();
+    for comp in clean_rel.components() {
+        if let Component::Normal(seg) = comp {
+            probe.push(seg);
+            if let Ok(meta) = fs::symlink_metadata(&probe) {
+                if meta.file_type().is_symlink() {
+                    match fs::canonicalize(&probe) {
+                        Ok(canon) if canon.starts_with(&root_canon) => {}
+                        _ => {
+                            return Err(StoreError::Forbidden(
+                                "symlink escapes workspace root".into(),
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Walk upward to the deepest existing ancestor and verify it stays inside root_canon.
+    let mut anc = target.as_path();
+    while !anc.exists() {
+        match anc.parent() {
+            Some(p) => anc = p,
+            None => break,
+        }
+    }
+    if anc.exists() {
+        let anc_canon = fs::canonicalize(anc)?;
+        if !anc_canon.starts_with(&root_canon) {
+            return Err(StoreError::Forbidden(
+                "symlink escapes workspace root".into(),
+            ));
         }
     }
     Ok((clean_rel, target))
 }
 
-fn sha256_hex(bytes: &[u8]) -> String {
+fn find_enclosing_lock_project<'a>(root_canon: &Path, target: &'a Path) -> Option<&'a Path> {
+    let mut cur = target.parent()?;
+    while cur.starts_with(root_canon) {
+        if cur.join(".tavernkit").join("locks.yaml").is_file() {
+            return Some(cur);
+        }
+        if cur == root_canon {
+            break;
+        }
+        cur = cur.parent()?;
+    }
+    None
+}
+
+fn has_active_file_lock(root_canon: &Path, target: &Path) -> Option<String> {
+    let proj_dir = find_enclosing_lock_project(root_canon, target)?;
+    let rel = target
+        .strip_prefix(proj_dir)
+        .ok()?
+        .to_string_lossy()
+        .replace('\\', "/");
+    let ledger = tavernkit_core::load_lock_ledger(proj_dir).ok()?;
+    ledger
+        .locks
+        .into_iter()
+        .find(|e| e.status == tavernkit_core::LockStatus::Locked && e.file == rel)
+        .map(|e| e.id)
+}
+
+fn write_state_label(ws_root: &Path, clean_rel: &Path, target: &Path) -> String {
+    if is_readonly_rel(clean_rel) {
+        return "protected".into();
+    }
+    if let Ok(root_canon) = fs::canonicalize(ws_root) {
+        if let Some(lock_id) = has_active_file_lock(&root_canon, target) {
+            return format!("locked:{lock_id}");
+        }
+    }
+    "editable".into()
+}
+
+pub fn sha256_hex(bytes: &[u8]) -> String {
     let mut h = Sha256::new();
     h.update(bytes);
     format!("{:x}", h.finalize())
@@ -187,7 +305,7 @@ fn build_tree_node(ws_root: &Path, dir: &Path, rel_prefix: &Path, depth: usize) 
     let mut nodes = Vec::new();
     for e in entries {
         let name = e.file_name().to_string_lossy().to_string();
-        if SKIP_DIRS.contains(&name.as_str()) {
+        if SKIP_DIRS.contains(&name.as_str()) || is_sensitive_segment(&name) {
             continue;
         }
         let path = e.path();
@@ -202,6 +320,13 @@ fn build_tree_node(ws_root: &Path, dir: &Path, rel_prefix: &Path, depth: usize) 
         };
         let is_dir = meta.is_dir();
         let readonly = is_readonly_rel(&rel);
+        let write_state = if readonly {
+            "protected".to_string()
+        } else if is_dir {
+            "editable".to_string()
+        } else {
+            write_state_label(ws_root, &rel, &path)
+        };
         let children = if is_dir && depth > 1 {
             Some(build_tree_node(ws_root, &path, &rel, depth - 1))
         } else if is_dir {
@@ -215,6 +340,7 @@ fn build_tree_node(ws_root: &Path, dir: &Path, rel_prefix: &Path, depth: usize) 
             is_dir,
             size: if is_dir { 0 } else { meta.len() },
             readonly,
+            write_state,
             children,
         });
     }
@@ -245,11 +371,14 @@ pub fn read_file(ws_root: &Path, rel: &str) -> Result<FileContent, StoreError> {
     let bytes = fs::read(&target)?;
     let content = String::from_utf8(bytes.clone())
         .map_err(|_| StoreError::Forbidden("binary file cannot be read as UTF-8 text".into()))?;
+    let readonly = is_readonly_rel(&clean_rel);
+    let write_state = write_state_label(ws_root, &clean_rel, &target);
     Ok(FileContent {
         path: clean_rel.to_string_lossy().replace('\\', "/"),
         size: bytes.len(),
         sha256: sha256_hex(&bytes),
-        readonly: is_readonly_rel(&clean_rel),
+        readonly,
+        write_state,
         content,
     })
 }
@@ -266,9 +395,17 @@ pub fn write_file(
     }
     if is_readonly_rel(&clean_rel) {
         return Err(StoreError::Forbidden(format!(
-            "originals/ is read-only: {}",
+            "protected path is read-only: {}",
             clean_rel.display()
         )));
+    }
+    let root_canon = fs::canonicalize(ws_root)?;
+    if let Some(proj_dir) = find_enclosing_lock_project(&root_canon, &target) {
+        if let Ok(rel_proj) = target.strip_prefix(proj_dir) {
+            let rel_proj_str = rel_proj.to_string_lossy().replace('\\', "/");
+            tavernkit_core::locks::verify_pending_file_write(proj_dir, &rel_proj_str, content)
+                .map_err(|e| StoreError::Forbidden(format!("locked: {e}")))?;
+        }
     }
     if let Some(exp) = expected_sha256 {
         if target.is_file() {
@@ -285,11 +422,15 @@ pub fn write_file(
         fs::create_dir_all(parent)?;
     }
     let tmp = target.with_extension(format!(
-        "tk_tmp_{}",
+        "tk_tmp_{}_{}",
+        std::process::id(),
         Local::now().timestamp_nanos_opt().unwrap_or(0)
     ));
     fs::write(&tmp, content.as_bytes())?;
-    fs::rename(&tmp, &target)?;
+    if let Err(e) = fs::rename(&tmp, &target) {
+        let _ = fs::remove_file(&tmp);
+        return Err(StoreError::Io(e));
+    }
     Ok(FileWriteResult {
         path: clean_rel.to_string_lossy().replace('\\', "/"),
         size: content.len(),
@@ -313,16 +454,30 @@ pub fn soft_delete_file(ws_root: &Path, rel: &str) -> Result<SoftDeleteResult, S
     let (clean_rel, target) = resolve_checked(ws_root, rel)?;
     if is_readonly_rel(&clean_rel) {
         return Err(StoreError::Forbidden(format!(
-            "originals/ is read-only: {}",
+            "protected path is read-only: {}",
+            clean_rel.display()
+        )));
+    }
+    let root_canon = fs::canonicalize(ws_root)?;
+    if let Some(lock_id) = has_active_file_lock(&root_canon, &target) {
+        return Err(StoreError::Forbidden(format!(
+            "locked: active lock '{lock_id}' blocks deleting {}",
             clean_rel.display()
         )));
     }
     if !target.exists() {
         return Err(StoreError::NotFound(format!("not found: {rel}")));
     }
-    let ts = Local::now().format("%Y%m%d-%H%M%S").to_string();
+    let ts = format!(
+        "{}-{}",
+        Local::now().format("%Y%m%d-%H%M%S"),
+        Local::now().timestamp_subsec_nanos()
+    );
     let trash_rel = PathBuf::from(".runtime/trash").join(&ts).join(&clean_rel);
-    let trash_abs = ws_root.join(&trash_rel);
+    let trash_abs = root_canon.join(&trash_rel);
+    if !trash_abs.starts_with(&root_canon) {
+        return Err(StoreError::Forbidden("trash destination escapes workspace".into()));
+    }
     if let Some(parent) = trash_abs.parent() {
         fs::create_dir_all(parent)?;
     }
@@ -426,25 +581,97 @@ mod tests {
         let r = read_file(ws, "notes/test.md").unwrap();
         assert_eq!(r.content, "# hello\n");
         assert!(!r.readonly);
+        assert_eq!(r.write_state, "editable");
 
-        // Optimistic concurrency check
         let conflict = write_file(ws, "notes/test.md", "new", Some("deadbeef"));
         assert!(matches!(conflict, Err(StoreError::Conflict(_))));
 
         let ok_w = write_file(ws, "notes/test.md", "# updated\n", Some(&r.sha256)).unwrap();
         assert_ne!(ok_w.sha256, r.sha256);
 
-        // originals/ guard
         let orig_err = write_file(ws, "Lorebooks/SampleWork/originals/draft.md", "x", None);
         assert!(matches!(orig_err, Err(StoreError::Forbidden(_))));
 
-        // Path traversal guard
         let trav_err = read_file(ws, "../etc/passwd");
         assert!(matches!(trav_err, Err(StoreError::Forbidden(_))));
 
-        // Soft delete moves to .runtime/trash/
         let del = soft_delete_file(ws, "notes/test.md").unwrap();
         assert!(!ws.join("notes/test.md").exists());
         assert!(ws.join(&del.trashed_to).is_file());
+    }
+
+    #[test]
+    fn test_sensitive_files_and_lock_ledger_protection() {
+        let dir = tempdir().unwrap();
+        let ws = dir.path();
+
+        for bad in [
+            ".env",
+            ".env.local",
+            "sub/.env.production",
+            "worker.env",
+            "keys/server.key",
+            "certs/ca.pem",
+            ".npmrc",
+            "credentials.json",
+            ".git/config",
+        ] {
+            assert!(
+                matches!(write_file(ws, bad, "secret", None), Err(StoreError::Forbidden(_))),
+                "expected forbidden write for {bad}"
+            );
+            assert!(
+                matches!(read_file(ws, bad), Err(StoreError::Forbidden(_))),
+                "expected forbidden read for {bad}"
+            );
+        }
+
+        // .tavernkit/locks.yaml may be read, never directly overwritten or deleted
+        let proj = ws.join("Lorebooks/Sample");
+        fs::create_dir_all(proj.join(".tavernkit")).unwrap();
+        fs::write(proj.join("base.yaml"), "name: alpha\nnote: ok\n").unwrap();
+        tavernkit_core::lock_target(
+            &proj,
+            "L-001",
+            "base.yaml",
+            tavernkit_core::LockKind::YamlKey,
+            "name",
+            "canon",
+        )
+        .unwrap();
+
+        let ledger = read_file(ws, "Lorebooks/Sample/.tavernkit/locks.yaml").unwrap();
+        assert!(ledger.readonly);
+        assert_eq!(ledger.write_state, "protected");
+        assert!(matches!(
+            write_file(ws, "Lorebooks/Sample/.tavernkit/locks.yaml", "version: 1\nlocks: []\n", None),
+            Err(StoreError::Forbidden(_))
+        ));
+        assert!(matches!(
+            soft_delete_file(ws, "Lorebooks/Sample/.tavernkit/locks.yaml"),
+            Err(StoreError::Forbidden(_))
+        ));
+
+        // Active lock blocks mutating locked key via generic file API, allows unlocked key
+        assert!(matches!(
+            write_file(ws, "Lorebooks/Sample/base.yaml", "name: tampered\nnote: ok\n", None),
+            Err(StoreError::Forbidden(_))
+        ));
+        assert!(write_file(ws, "Lorebooks/Sample/base.yaml", "name: alpha\nnote: updated\n", None).is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_parent_symlink_escape_blocked_for_new_file() {
+        let dir = tempdir().unwrap();
+        let ws = dir.path().join("ws");
+        let outside = dir.path().join("outside");
+        fs::create_dir_all(&ws).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        std::os::unix::fs::symlink(&outside, ws.join("escape")).unwrap();
+
+        let res = write_file(&ws, "escape/new_file.txt", "evil", None);
+        assert!(matches!(res, Err(StoreError::Forbidden(_))));
+        assert!(!outside.join("new_file.txt").exists());
     }
 }

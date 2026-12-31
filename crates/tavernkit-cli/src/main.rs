@@ -56,7 +56,7 @@ enum Cmd {
         /// Optional custom H1 heading
         #[arg(long)]
         title: Option<String>,
-        /// Output directory (e.g. <derived-root>/prompt-exports/...)
+        /// Output directory (e.g. <derived-root>/prompt-exports/<project>)
         #[arg(long)]
         out: PathBuf,
         /// Output filename inside --out
@@ -89,7 +89,7 @@ enum Cmd {
         #[command(subcommand)]
         action: IndexAction,
     },
-    /// Manage declarative skills_sources (e.g. SkillPack) across multi-harness targets
+    /// Manage declarative skills_sources across multi-harness targets
     Skills {
         #[command(subcommand)]
         action: SkillsAction,
@@ -107,9 +107,21 @@ enum Cmd {
         workspace: PathBuf,
         #[arg(long)]
         db: Option<PathBuf>,
-        /// Optional Bearer API token for remote/LAN write protection (or env TAVERNKIT_API_TOKEN)
+        /// API token required for non-loopback binds (or env TAVERNKIT_API_TOKEN)
         #[arg(long)]
         token: Option<String>,
+        /// Explicit allowed CORS origins (repeat flag or comma-separated env TAVERNKIT_CORS_ORIGINS)
+        #[arg(long)]
+        cors_origin: Vec<String>,
+        /// Optional read-only directory containing JSON datasets for /api/v1/datasets
+        #[arg(long)]
+        datasets_dir: Option<PathBuf>,
+        /// Optional static UI bundle directory (e.g. ui/dist) served at /
+        #[arg(long)]
+        ui_dist: Option<PathBuf>,
+        /// Run API in read-only mode (reject mutating POST/PUT/DELETE requests)
+        #[arg(long)]
+        read_only: bool,
     },
     /// Manual non-destructive one-way cloud archive mirror (GD/OD via rclone copy --backup-dir)
     Archive {
@@ -455,21 +467,56 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             workspace,
             db,
             token,
+            cors_origin,
+            datasets_dir,
+            ui_dist,
+            read_only,
         } => {
             let addr: SocketAddr = match bind {
                 Some(b) => b,
                 None => format!("{host}:{port}").parse()?,
             };
+            let api_token = token
+                .or_else(|| std::env::var("TAVERNKIT_API_TOKEN").ok())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+            let bind_is_loopback = addr.ip().is_loopback();
+            if !bind_is_loopback && api_token.is_none() {
+                return Err(format!(
+                    "Refusing to bind non-loopback address {addr} without --token or TAVERNKIT_API_TOKEN"
+                )
+                .into());
+            }
+            let mut allowed_origins = cors_origin;
+            if allowed_origins.is_empty() {
+                if let Ok(env_origins) = std::env::var("TAVERNKIT_CORS_ORIGINS") {
+                    allowed_origins = env_origins
+                        .split(',')
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty())
+                        .collect();
+                }
+            }
             let db_path = db.unwrap_or_else(|| workspace.join(".runtime/tavernkit.sqlite"));
             let state = Arc::new(ApiState {
                 workspace_root: workspace,
                 db_path,
-                api_token: token.or_else(|| std::env::var("TAVERNKIT_API_TOKEN").ok()),
+                api_token,
+                bind_is_loopback,
+                allowed_origins,
+                datasets_dir,
+                ui_dist_dir: ui_dist,
+                read_only,
+                auth_limiter: Arc::new(tavernkit_api::AuthLimiter::default()),
             });
             let app = build_router(state);
             let listener = tokio::net::TcpListener::bind(addr).await?;
             println!("[tavernkit serve] listening on http://{addr}");
-            axum::serve(listener, app).await?;
+            axum::serve(
+                listener,
+                app.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .await?;
         }
         Cmd::Archive {
             src,

@@ -14,6 +14,74 @@ jobs:
       - name: Verify tavernkit-core purity (no HTTP/DB deps)
         run: |
           ! grep -E '(axum|sqlx|rusqlite|tokio)' crates/tavernkit-core/Cargo.toml
-      - name: Verify zero work-specific hardcoding
+      - name: Public repository leak & hygiene gate
         run: |
-          ! grep -rnE '(示例作品|示例角色甲|示例角色乙|示例角色丙|SampleWork)' crates/ adapters/
+          python3 - <<'PY'
+          import hashlib, re, subprocess, sys
+
+          files = subprocess.check_output(["git", "ls-files", "-z"]).decode("utf-8").split("\0")
+          skip = {".github/workflows/ci.yaml", "Cargo.lock", "ui/pnpm-lock.yaml"}
+          patterns = [
+              ("personal_linux_path", re.compile(r"/home/[a-zA-Z0-9._-]+")),
+              ("personal_mount_path", re.compile(r"/mnt/[a-zA-Z0-9._-]+")),
+              ("personal_macos_path", re.compile(r"/Users/[a-zA-Z0-9._-]+")),
+              ("personal_win_path", re.compile(r"[A-Za-z]:\\\\Users\\\\[a-zA-Z0-9._-]+")),
+              ("private_remote_prefix", re.compile(r"\b(?:gd|od):[A-Za-z0-9._-]+")),
+              ("github_pat", re.compile(r"\b(?:ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16})\b")),
+              ("private_key_block", re.compile(r"BEGIN [A-Z ]*PRIVATE KEY")),
+              ("env_secret_assignment", re.compile(r"\b(?:DISCORD_TOKEN|API_KEY|SECRET_KEY)\s*=\s*['\"]?[A-Za-z0-9_.-]{16,}")),
+          ]
+          # SHA-256 digests of blocked private identifiers (zero plaintext stored in public CI)
+          blocked_digests = {
+              "ccf0b7a364542f22401bf38ac956a5fbcd8e0f7b0a51a71fe1eae1cff30c97b7",
+              "000f32be359b09f380d165d5d70d59227d81154a1aa970c2b3db99a3670db9dd",
+              "160894f6348448d45bc261e75691687efa96ac0f28cdb552f6f9db6319a87737",
+              "dcdb4fca3f77f6fc855b2ac7feb34c5c925f7f424dce65f23bcd4fbf2b43cd1e",
+              "4b91f7070fc382db0ffa976adb6c8049acd0e52533b5bc887aec79abbe65b42a",
+              "d66c5eae188020eebaa889293d0834517dcf2c847f7e2a8fced35a8e5fdead0e",
+              "157aefd236f13209ec413bed5d91f845bc057102fb1fd820f5e8021d32f40543",
+              "f6ac84a5c3d68ddb748cac8e1e0329e9b65b3c2ec0490e1994efeb87e92c0852",
+              "6dfd9f9a199020770081f284c99bda455f5328f7da21f56cd91b0a4ff749cfe4",
+              "64fbefb3d47ed48de2b66b0ae598a47bffe8d1dc259bf57df0b49363e786b670",
+              "05afac4f4cbd2885ef8779c50c0f76d008373abd54687bcd1ec91cad9f0170a6",
+              "cda9e8e2563c74f67306ccea91c56c122377a30576475da93d233c462e782be9",
+              "e82f382938a00de4d288f6e60830fa4e5ce325f08ba180f2871585577f9d6c0d",
+              "ca8a6660b84d8e961ec6bde6c0d4fb1d0279fdd7104890fe07c38f5479fbed59",
+              "c2ec3f49ff436fdc90ef7e6fb929f361e2eaceded2d130800136977c87435a49",
+              "6dca3ee09ece0a8a77cb39b11d9f9157476c4434047611ce8997b3869b385274",
+              "3e8b54d18eafc338cdd81dab8624ec756708a393bd4aebf016ac7a1a11dd5b31",
+              "10e8275a4a493000ab2248e385d6859226faad2c1a3b689c1fb8c2df1bc9f6cc",
+              "1b36277b868d9285fdb3bbc8957645bf2f2b1cff46cb57d2bb355cb97dc322cc",
+              "b7afc1064164be7a81106089556ed4e8efd5861f36dc50c5e3278b01f570c05b",
+              "2d7721402d5506954d4af164ebdceafc1318b912f97365fb16bac8ba3d055443",
+              "775c2954d69f3a316caeadfe6b26a6d67919aa5ca371a7eabf1b2a2f1c5d6dea",
+              "9672685fdf44aa36a4397ce71c6b3c3be04559bdba1406460d631b6450b3d0e0",
+              "1ddac90b569eb6b5d8112333a73f3b729e2f8f855677e4a78525bcaf5c3d232f",
+              "49246e0b740357325e33d4afcc6641d5244265693e47c7cb038083cd009716ef",
+          }
+          token_re = re.compile(r"[A-Za-z0-9_-]+|[\u4e00-\u9fff]{2,}")
+          errors = []
+          for rel in files:
+              if not rel or rel in skip:
+                  continue
+              try:
+                  with open(rel, "r", encoding="utf-8") as f:
+                      text = f.read()
+              except (UnicodeDecodeError, FileNotFoundError):
+                  continue
+              for idx, line in enumerate(text.splitlines(), 1):
+                  for label, pat in patterns:
+                      if pat.search(line):
+                          errors.append(f"{rel}:{idx}: matched {label}")
+                  for tok in token_re.findall(line):
+                      low = tok.lower()
+                      if hashlib.sha256(low.encode("utf-8")).hexdigest() in blocked_digests:
+                          errors.append(f"{rel}:{idx}: matched blocked private identifier digest")
+                      for sub in re.split(r"[_-]+", low):
+                          if len(sub) >= 3 and hashlib.sha256(sub.encode("utf-8")).hexdigest() in blocked_digests:
+                              errors.append(f"{rel}:{idx}: matched blocked private token digest")
+          if errors:
+              print("\n".join(errors), file=sys.stderr)
+              sys.exit(1)
+          print("Public repository leak gate passed.")
+          PY

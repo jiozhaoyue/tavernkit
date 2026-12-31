@@ -1,17 +1,18 @@
 # tavernkit Implementation Plan
 
-- [x] Step 1: Initialize local Git repository at `<workspace-root>/tavernkit`
-- [x] Step 2: Initialize `.trellis/` governance & write full architecture specs + implementation plan
-- [x] Step 3: Create `jiozhaoyue/tavernkit` on GitHub, sync commits via `gh api`, mirror docs to Drive
-- [x] Step 4: Implement Rust Workspace (`tavernkit-core`, `tavernkit-store`, `tavernkit-api`, `tavernkit-cli`, `adapters/st-server-plugin`) with unit tests & zero frontend code
-- [x] Step 5: Build release binary, verify `cargo test --workspace` green, push to GitHub via `gh api`
-- [x] Step 6: Migrate `workspace-repo` & `SampleWork` to `tavernkit` governance (pure-canon zero-`{{user}}`, Two-Class Media Layering, `QUICK_NOTES.md`/`LIVE_BOOK.md`/`dist/`, private Monorepo + 4 submodules, manual-only non-destructive GD/OD archive — zero backup timers)
-- [x] Step 7: Complete `tavernkit` REST backend (`/api/v1/*`, full-repo CRUD with `originals/` guard & `.runtime/trash/` soft-delete, Bearer token auth, Git status, manual archive) + `SkillPack` multi-harness `skills` manager (`tavernkit skills status|sync|verify|update` & `/api/v1/skills/*`)
-- [x] Step 8: Add `LayerFilter` (`--only-layers` / `--exclude-layers`), `@<node_id>:<layer>` stack resolution, `tavernkit export-prompt` & `POST /api/v1/projects/{project}/export-prompt`, and `workspace-repo` manual `just export-aistudio` workflow (isolated `<derived-root>/prompt-exports/` + `gd:workspace-repo/Exports/AIStudio/`)
+- [x] Step 1: Initialize standalone Rust workspace repository
+- [x] Step 2: Initialize `.trellis/` governance, architecture specs, and capabilities matrix
+- [x] Step 3: Publish public repository and configure automated CI gates
+- [x] Step 4: Implement Rust crates (`tavernkit-core`, `tavernkit-store`, `tavernkit-api`, `tavernkit-cli`, `adapters/st-server-plugin`) with unit tests
+- [x] Step 5: Verify `cargo test --workspace` green and pure-core boundary checks
+- [x] Step 6: Validate two-class media layering, pure-canon zero-`{{user}}` gate, `QUICK_NOTES.md` / `LIVE_BOOK.md` round-trip, and `dist/` matrix on sample fixtures
+- [x] Step 7: Implement REST backend (`/api/v1/*`, safe CRUD, Bearer token auth, Git status, manual one-way archive) and declarative multi-harness `skills` manager
+- [x] Step 8: Add `LayerFilter` (`--only-layers` / `--exclude-layers`), `@<node_id>:<layer>` stack resolution, `export-prompt`, and `POST /api/v1/projects/{project}/export-prompt`
+- [x] Step 9: Implement `TK-CORE-004` list operators, `TK-LOCK-001` fine-grained locks, `TK-OPS-002` `.code-workspace` emitter, and `TK-IO-005` media triage
+- [ ] Step 10: Desanitize all public repository files, harden API/store security boundaries, add read-only datasets/locks APIs & static UI serving
+- [ ] Step 11: Atomize bilingual pure-Markdown docs (`docs/{en,zh}/`) with VitePress and publish to GitHub Pages
+- [ ] Step 12: Build Plan A three-pane `tavernkit/ui/` connected to real `/api/v1/*` backend with multi-viewport CDP audit and independent review
 
-## Execution Status (2026-12-30)
+## Public Repository Policy
 
-- [x] **Steps 1–6**: All verified and pushed (`jiozhaoyue/workspace-repo` root monorepo + 4 submodules, `SampleWork` `entities=50 branches=11 errors=0 warnings=0`, all systemd backup timers permanently removed / manual-only policy enforced).
-- [x] **Step 7 (`tavernkit@4819125dd4`, CI `52775671162` `GATE_PASS`)**: Full `axum` REST backend + `workspace_fs.rs` + `skills.rs` (`SkillPack @ fa4a37c` 5/5 PASS across 24/24 `zh-CN` & DSH `v3.3.2`).
-- [x] **Step 8 (`tavernkit@bbcfae0d00`, CI `52783028861` `GATE_PASS`, `workspace-repo@56ae69eec5`)**: `LayerFilter` + `@shared_actor:base` resolution + `export-prompt` verified live on `SampleWork` (`main-shared_actor`, excluding `base,layers/tv_s1,layers/movie_recap` -> 29 entities, 42,630 chars, ~23,149 tokens) and uploaded to `gd:workspace-repo/Exports/AIStudio/SampleWork/`.
-- [ ] **Phase 2 (Separate Grill)**: Frontend 5-in-1 UI framework selection & implementation (`ui/` remains `README.md` only in Phase 1).
+- Keep all code, fixtures, docs, `.trellis/`, and CI workflows strictly domain-neutral and free of personal filesystem paths, private repository identifiers, credentials, or restricted content.

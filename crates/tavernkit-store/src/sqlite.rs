@@ -38,6 +38,16 @@ pub struct IndexStore {
     conn: Connection,
 }
 
+/// Convert arbitrary user text into a safe SQLite FTS5 MATCH query by quoting each term.
+pub fn escape_fts5_query(raw: &str) -> String {
+    raw.split_whitespace()
+        .map(|tok| tok.replace('"', "\"\""))
+        .filter(|tok| !tok.is_empty())
+        .map(|tok| format!("\"{tok}\""))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 impl IndexStore {
     pub fn open(db_path: &Path) -> Result<Self, StoreError> {
         if let Some(p) = db_path.parent() {
@@ -90,11 +100,16 @@ impl IndexStore {
     }
 
     pub fn search(&self, query: &str, limit: usize) -> Result<Vec<SearchHit>, StoreError> {
+        let safe_q = escape_fts5_query(query);
+        if safe_q.is_empty() {
+            return Ok(vec![]);
+        }
+        let capped = limit.clamp(1, 200) as i64;
         let mut stmt = self.conn.prepare(
             "SELECT project, branch, domain, entity_id, display_name, snippet(entities_fts, 5, '[', ']', '...', 24)
              FROM entities_fts WHERE entities_fts MATCH ?1 LIMIT ?2",
         )?;
-        let rows = stmt.query_map(params![query, limit as i64], |r| {
+        let rows = stmt.query_map(params![safe_q, capped], |r| {
             Ok(SearchHit {
                 project: r.get(0)?,
                 branch: r.get(1)?,
@@ -109,5 +124,21 @@ impl IndexStore {
             out.push(row?);
         }
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    #[test]
+    fn test_fts5_query_escaping_prevents_syntax_errors() {
+        let dir = tempdir().unwrap();
+        let store = IndexStore::open(&dir.path().join("idx.sqlite")).unwrap();
+        assert!(store.search("", 10).unwrap().is_empty());
+        assert!(store.search("   ", 10).unwrap().is_empty());
+        assert!(store.search("\"unclosed* NEAR/2 NOT (a:b) -foo", 10).unwrap().is_empty());
+        assert_eq!(escape_fts5_query("foo \"bar*"), "\"foo\" \"\"\"bar*\"");
     }
 }

@@ -15,7 +15,7 @@
 | `TK-CORE-004` | 列表合并算子（`$replace / $remove / $append`）与 `null / $disable` 删除语义 | `verified` | `crates/tavernkit-core/src/merge.rs` | 已实装 `$replace/$remove/$append` 与 `null/$disable` 删除语义并通过单测 |
 | `TK-CORE-005` | `stages/` 与 `branches/` 独立实体目录自动发现 | `drift` | `crates/tavernkit-core/src/merge.rs:102-105` | `discover_entity_dirs()` 当前仅检查 `base.yaml`、`nsfw.yaml`、`layers/` |
 | `TK-CORE-006` | `BranchConfig` 分支时间字段（`fork_at / merge_at / timeline_stage / sync_anchors`） | `drift` | `crates/tavernkit-core/src/model.rs:58-70` | 结构体当前仅含 `description / extends / stack / exclude_entities / external_roots` |
-| `TK-CORE-007` | 通用属性卡 + 常数公理静态冲突校验器 | `planned` | 见 [orthogonal-composition-engine.md](../../docs/architecture/orthogonal-composition-engine.md) | 待立项实现，校验资源槽位互斥、几何可达、支撑守恒与优先级 |
+| `TK-CORE-007` | 通用属性卡 + 常数公理静态冲突校验器 | `planned` | 见 [composition-axioms.md](../../docs/zh/architecture/composition-axioms.md) | 待立项实现，校验资源槽位互斥、几何可达、支撑守恒与优先级 |
 
 ## 二、人类双向 I/O（`TK-IO-*`）
 
@@ -34,7 +34,7 @@
 |---|---|---|---|---|
 | `TK-GRAPH-001` | 单项目基础图谱 `graph.json`（`extends` / `includes` / 角色名 `references`） | `verified` | `tavernkit graph`、`graph.rs` | 当前仅覆盖三类基础边 |
 | `TK-GRAPH-002` | 时间轴排序边、`fork_at / merge_at`、`syncs_with`、字段差分边 | `drift` | `crates/tavernkit-core/src/graph.rs:29-108` | 依赖 `TK-CORE-006` 落地后升级 |
-| `TK-GRAPH-003` | 工作区全仓图谱（`--scope workspace`，L1 生态 + L2 逻辑单元/分面/防火墙/Git 边界） | `planned` | 见 [workspace-project-model.md](../../docs/architecture/workspace-project-model.md) | 取代人工猜目录归属 |
+| `TK-GRAPH-003` | 工作区全仓图谱（`--scope workspace`，L1 生态 + L2 逻辑单元/分面/防火墙/Git 边界） | `planned` | 见 [relation-graph.md](../../docs/zh/architecture/relation-graph.md) | 取代人工猜目录归属 |
 | `TK-GRAPH-004` | 孤儿分面与 `link.yaml ↔ workspace.yaml` 一致性门禁 | `planned` | 拟纳入 `tavernkit check` | 消除四分面路径双真源漂移 |
 
 ## 四、存储、API 与运维（`TK-STORE-*` / `TK-API-*`）

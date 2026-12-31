@@ -287,7 +287,11 @@ fn verify_antigravity_plugin(repo_dir: &Path, target_dir: &Path) -> (bool, Strin
         return (false, format!("drift missing={missing:?} extra={extra:?}"));
     }
     let has_rule = target_dir.join("rules/AGENTS.md").is_file();
-    let has_agent = target_dir.join("agents/skillpack.md").is_file();
+    let has_agent = fs::read_dir(target_dir.join("agents"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .any(|e| e.path().extension().and_then(|s| s.to_str()) == Some("md"));
     (
         true,
         format!(
