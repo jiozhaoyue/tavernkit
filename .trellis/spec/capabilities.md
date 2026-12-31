@@ -1,0 +1,53 @@
+# tavernkit 产品能力台账与实态矩阵
+
+> 唯一能力状态真源（优先用足 `mini-trellis`，待真实使用暴露漂移后再评估增加自动脚本）。
+> 状态枚举：`verified`（代码与实测均过）｜`implemented`（代码存在，待补端到端验收）｜`drift`（文档已声明、源码尚未兑现）｜`planned`（待排期）｜`deprecated`（退役，ID 禁复用）。
+
+最后核验：2026-12-31（依据 `crates/tavernkit-core/src/{model,merge,graph}.rs`、`crates/tavernkit-api/src/lib.rs`、`HANDOFF.md`、`implementation-plan.md`）。
+
+## 一、核心编译与叠层（`TK-CORE-*`）
+
+| 永久 ID | 能力 | 状态 | 源码 / 入口锚点 | 实态说明 |
+|---|---|---|---|---|
+| `TK-CORE-001` | YAML 字典递归深合并与多分支叠层解析 | `verified` | `crates/tavernkit-core/src/merge.rs` | 已支持 `shared:`、`@node:layer`、`external_roots` 与顺序叠层 |
+| `TK-CORE-002` | 两类媒介叠层与 `LayerFilter` | `verified` | `crates/tavernkit-core/src/merge.rs`、`prompt_export.rs` | 支持 `--only-layers` / `--exclude-layers` 导出紧凑提示词 |
+| `TK-CORE-003` | 机械检查门禁（YAML / 禁词 / 纯原著零 `{{user}}` / SFW 隔离） | `verified` | `tavernkit check`、`check.rs` | 已实测大型作品仓样板（50 实体 0 错）与通用模块样板（7 实体 0 错） |
+| `TK-CORE-004` | 列表合并算子（`$replace / $remove / $append`）与 `null / $disable` 删除语义 | `drift` | `crates/tavernkit-core/src/merge.rs:57-71` | `merge_values()` 当前仅对字典递归合并，其余类型直接整值替换；父仓文档已声明这些算子 |
+| `TK-CORE-005` | `stages/` 与 `branches/` 独立实体目录自动发现 | `drift` | `crates/tavernkit-core/src/merge.rs:102-105` | `discover_entity_dirs()` 当前仅检查 `base.yaml`、`nsfw.yaml`、`layers/` |
+| `TK-CORE-006` | `BranchConfig` 分支时间字段（`fork_at / merge_at / timeline_stage / sync_anchors`） | `drift` | `crates/tavernkit-core/src/model.rs:58-70` | 结构体当前仅含 `description / extends / stack / exclude_entities / external_roots` |
+| `TK-CORE-007` | 通用属性卡 + 常数公理静态冲突校验器 | `planned` | 见 [orthogonal-composition-engine.md](../../docs/architecture/orthogonal-composition-engine.md) | 待立项实现，校验资源槽位互斥、几何可达、支撑守恒与优先级 |
+
+## 二、人类双向 I/O（`TK-IO-*`）
+
+| 永久 ID | 能力 | 状态 | 源码 / 入口锚点 | 实态说明 |
+|---|---|---|---|---|
+| `TK-IO-001` | `QUICK_NOTES.md` 无损刷新 | `verified` | `tavernkit quick-notes` | 已在大型作品仓样板落地 |
+| `TK-IO-002` | `LIVE_BOOK.md` 锚点导出与回写 | `verified` | `tavernkit live-book` | HTML 注释锚点双向往返 YAML |
+| `TK-IO-003` | `dist/` 产物矩阵编译 | `verified` | `tavernkit build` | 输出 `worldbook` / `LIVE_BOOK` / `compact` / `graph` / `manifest` |
+| `TK-IO-004` | 单/双分支字段级 Diff 报告导出 | `planned` | 拟挂 `tavernkit diff` | 服务可视化检查器与分支合并审查 |
+
+## 三、图谱与关系模型（`TK-GRAPH-*`）
+
+| 永久 ID | 能力 | 状态 | 源码 / 入口锚点 | 实态说明 |
+|---|---|---|---|---|
+| `TK-GRAPH-001` | 单项目基础图谱 `graph.json`（`extends` / `includes` / 角色名 `references`） | `verified` | `tavernkit graph`、`graph.rs` | 当前仅覆盖三类基础边 |
+| `TK-GRAPH-002` | 时间轴排序边、`fork_at / merge_at`、`syncs_with`、字段差分边 | `drift` | `crates/tavernkit-core/src/graph.rs:29-108` | 依赖 `TK-CORE-006` 落地后升级 |
+| `TK-GRAPH-003` | 工作区全仓图谱（`--scope workspace`，L1 生态 + L2 逻辑单元/分面/防火墙/Git 边界） | `planned` | 见 [workspace-project-model.md](../../docs/architecture/workspace-project-model.md) | 取代人工猜目录归属 |
+| `TK-GRAPH-004` | 孤儿分面与 `link.yaml ↔ workspace.yaml` 一致性门禁 | `planned` | 拟纳入 `tavernkit check` | 消除四分面路径双真源漂移 |
+
+## 四、存储、API 与运维（`TK-STORE-*` / `TK-API-*`）
+
+| 永久 ID | 能力 | 状态 | 源码 / 入口锚点 | 实态说明 |
+|---|---|---|---|---|
+| `TK-STORE-001` | SQLite FTS5 可重建全文索引与搜索 | `verified` | `tavernkit index`、`sqlite.rs` | 已验绿 |
+| `TK-STORE-002` | 全仓安全 CRUD（SHA-256 乐观锁、`originals/` 403、`.runtime/trash/` 软删） | `verified` | `workspace_fs.rs`、`/api/v1/files/*` | 已验绿 |
+| `TK-STORE-003` | 声明式多 Harness `skills_sources` 管理器 | `verified` | `tavernkit skills`、`skills.rs` | 5/5 目标全 PASS |
+| `TK-STORE-004` | 手动单向非破坏性云归档（`rclone copy --backup-dir`） | `verified` | `tavernkit archive`、`sync.rs` | 严禁定时任务与 `bisync` |
+| `TK-API-001` | `axum` REST `/api/v1/*` + 可选 Bearer 鉴权 + OpenAPI 3.1 | `verified` | `crates/tavernkit-api/src/lib.rs` | 与薄壳 ST Server Plugin 共用后端 |
+| `TK-OPS-001` | 可选外部工具链拉取（StageDog 按需缓存） | `verified` | `tavernkit toolchain` | 零核心 Node 依赖 |
+
+## 五、前端（`TK-UI-*`）
+
+| 永久 ID | 能力 | 状态 | 源码 / 入口锚点 | 实态说明 |
+|---|---|---|---|---|
+| `TK-UI-001` | 5 合 1 同构前端（4 层关系画布 + 时间滑块 + 检查器） | `planned` | `ui/README.md` | 须先完成独立前端框架 Grill 后动工 |
