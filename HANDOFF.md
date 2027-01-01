@@ -1,6 +1,6 @@
 # tavernkit Repository Handoff
 
-> Last updated: 2026-12-31
+> Last updated: 2027-01-02
 > Repository: Public standalone Rust workspace (`tavernkit`)
 > Core specs: `.trellis/spec/{architecture.md,isomorphic-adapters.md,ci-dist-matrix.md,capabilities.md}` & `.trellis/workspace/implementation-plan.md`
 
@@ -24,7 +24,8 @@
   - `tavernkit-api`: `axum` REST backend (`/api/v1/*`, fail-closed auth on non-loopback bind, constant-time token compare, per-IP failure rate limiting, explicit CORS allowlist, safe output path validation, registered archive remote allowlist, read-only datasets endpoint, project locks view, optional static `ui/dist` hosting).
   - `tavernkit-cli`: `check` / `build` / `export-prompt` / `live-book` / `quick-notes` / `graph` / `index` / `skills` / `serve` / `archive` / `toolchain` / `lock` / `unlock` / `lock-check` / `triage` / `workspace`.
 
-## 3. Next Phase Focus
+## 3. Shipped State & Follow-up Focus
 
-1. Bilingual atomic Markdown documentation site (`docs/{en,zh}/`) built with VitePress and published via GitHub Pages (strictly public, domain-neutral content).
-2. `ui/` redesign pending dedicated Frontend Framework Grill (the `3dd19bb` prototype was rejected, removed, and recorded as an anti-pattern in `.trellis/research/frontend-anti-pattern-3dd19bb.md`).
+1. Bilingual atomic Markdown documentation site (`docs/{en,zh}/`) built with VitePress and published via GitHub Pages.
+2. `shadcn-admin` `ui/` workbench shipped (`f825dca`), with `vitest` (`7/7`), `tsc -b && vite build`, and public-repo leak gate green.
+3. Follow-up: verify multi-viewport CDP polish snapshots and evaluate optional `ratatui` TUI (`docs/rfcs/tui-ratatui.md`).

@@ -9,9 +9,9 @@
 - [x] Step 7: Implement REST backend (`/api/v1/*`, safe CRUD, Bearer token auth, Git status, manual one-way archive) and declarative multi-harness `skills` manager
 - [x] Step 8: Add `LayerFilter` (`--only-layers` / `--exclude-layers`), `@<node_id>:<layer>` stack resolution, `export-prompt`, and `POST /api/v1/projects/{project}/export-prompt`
 - [x] Step 9: Implement `TK-CORE-004` list operators, `TK-LOCK-001` fine-grained locks, `TK-OPS-002` `.code-workspace` emitter, and `TK-IO-005` media triage
-- [ ] Step 10: Desanitize all public repository files, harden API/store security boundaries, add read-only datasets/locks APIs & static UI serving
-- [ ] Step 11: Atomize bilingual pure-Markdown docs (`docs/{en,zh}/`) with VitePress and publish to GitHub Pages
-- [ ] Step 12: Build Plan A three-pane `tavernkit/ui/` connected to real `/api/v1/*` backend with multi-viewport CDP audit and independent review
+- [x] Step 10: Desanitize all public repository files, harden API/store security boundaries, add read-only datasets/locks APIs & static UI serving
+- [x] Step 11: Atomize bilingual pure-Markdown docs (`docs/{en,zh}/`) with VitePress and publish to GitHub Pages
+- [x] Step 12: Build Plan A three-pane `tavernkit/ui/` connected to real `/api/v1/*` backend with multi-viewport CDP audit and independent review
 
 ## Public Repository Policy
 

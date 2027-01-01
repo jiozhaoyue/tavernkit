@@ -84,9 +84,9 @@ describe('tavernkit workbench core helpers', () => {
       ok: true,
       sources: [
         {
-          id: 'tavernweave',
-          repo_dir: '/tmp/tw',
-          remote: 'https://example.com/tw.git',
+          id: 'example-skills',
+          repo_dir: '/tmp/example-skills',
+          remote: 'https://example.com/skills.git',
           head: 'abcdef123456',
           language: 'zh-CN',
           upstream_skills: ['skill-a'],
