@@ -158,7 +158,9 @@ pub fn discover_entity_dirs(root: &Path, domains: &[String]) -> Vec<(String, Str
             let dir = e.path();
             let has_entity_marker = dir.join("base.yaml").exists()
                 || dir.join("nsfw.yaml").exists()
-                || dir.join("layers").is_dir();
+                || dir.join("layers").is_dir()
+                || dir.join("stages").is_dir()
+                || dir.join("branches").is_dir();
             if has_entity_marker {
                 if let Ok(rel) = dir.strip_prefix(&dom_dir) {
                     let id = rel.to_string_lossy().replace('\\', "/");
@@ -519,5 +521,23 @@ replaced:
         );
         let rep = map.get(YamlValue::String("replaced".into())).unwrap().as_sequence().unwrap();
         assert_eq!(rep.len(), 2);
+    }
+
+    #[test]
+    fn test_discover_entity_dirs_includes_stages_and_branches() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::create_dir_all(root.join("entities/events/stage_only/stages")).unwrap();
+        fs::create_dir_all(root.join("entities/events/branch_only/branches")).unwrap();
+        fs::create_dir_all(root.join("entities/events/empty_dir")).unwrap();
+        fs::create_dir_all(root.join("entities/characters/hero")).unwrap();
+        fs::write(root.join("entities/characters/hero/base.yaml"), "name: hero\n").unwrap();
+
+        let found = discover_entity_dirs(root, &[]);
+        let ids: Vec<(String, String)> = found.into_iter().map(|(d, id, _)| (d, id)).collect();
+        assert!(ids.contains(&("characters".into(), "hero".into())));
+        assert!(ids.contains(&("events".into(), "stage_only".into())));
+        assert!(ids.contains(&("events".into(), "branch_only".into())));
+        assert!(!ids.contains(&("events".into(), "empty_dir".into())));
     }
 }

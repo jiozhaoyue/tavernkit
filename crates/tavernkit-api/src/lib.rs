@@ -29,7 +29,8 @@ use tavernkit_store::{
     run_skills, IndexStore, SkillsActionKind, StoreError,
 };
 use tower_http::cors::{AllowOrigin, CorsLayer};
-use tower_http::services::{ServeDir, ServeFile};
+use tower_http::services::ServeDir;
+use tower::ServiceExt;
 
 const MAX_DATASET_BYTES: u64 = 16 * 1024 * 1024;
 const AUTH_MAX_FAILURES: u32 = 5;
@@ -511,16 +512,65 @@ pub fn build_router(state: Arc<ApiState>) -> Router {
 
     if let Some(ref ui_dir) = state.ui_dist_dir {
         if ui_dir.is_dir() {
-            let index = ui_dir.join("index.html");
-            let svc = ServeDir::new(ui_dir).not_found_service(ServeFile::new(index));
-            router = router.fallback_service(svc);
+            let ui_root = ui_dir.clone();
+            router = router.fallback(move |req: Request| {
+                let ui_root = ui_root.clone();
+                async move { serve_spa_fallback(ui_root, req).await }
+            });
         }
+    } else {
+        router = router.fallback(api_not_found_fallback);
     }
 
     router
         .layer(middleware::from_fn_with_state(state.clone(), auth_middleware))
         .layer(cors)
         .with_state(state)
+}
+
+async fn api_not_found_fallback(req: Request) -> Response {
+    err_resp(
+        StatusCode::NOT_FOUND,
+        "not_found",
+        &format!("route not found: {}", req.uri().path()),
+    )
+}
+
+async fn serve_spa_fallback(ui_dir: PathBuf, req: Request) -> Response {
+    let req_path = req.uri().path().to_string();
+    if req_path.starts_with("/api/") {
+        return err_resp(
+            StatusCode::NOT_FOUND,
+            "not_found",
+            &format!("api route not found: {req_path}"),
+        );
+    }
+
+    let is_read = matches!(*req.method(), Method::GET | Method::HEAD);
+    let resp = ServeDir::new(&ui_dir).oneshot(req).await;
+    match resp {
+        Ok(r) if r.status() != StatusCode::NOT_FOUND => r.into_response(),
+        _ if is_read => {
+            let last_seg = req_path.rsplit('/').next().unwrap_or("");
+            if last_seg.contains('.') {
+                return err_resp(
+                    StatusCode::NOT_FOUND,
+                    "not_found",
+                    &format!("static asset not found: {req_path}"),
+                );
+            }
+            let index = ui_dir.join("index.html");
+            match fs::read(&index) {
+                Ok(bytes) => Response::builder()
+                    .status(StatusCode::OK)
+                    .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
+                    .body(axum::body::Body::from(bytes))
+                    .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response()),
+                Err(_) => StatusCode::NOT_FOUND.into_response(),
+            }
+        }
+        _ => StatusCode::NOT_FOUND.into_response(),
+    }
 }
 
 async fn health(State(st): State<Arc<ApiState>>) -> impl IntoResponse {
@@ -1501,5 +1551,58 @@ archive_remotes:
             .await
             .unwrap();
         assert_eq!(locks_resp.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn test_spa_fallback_returns_200_and_api_404_json() {
+        let dir = make_workspace();
+        let ui_dir = dir.path().join("ui-dist");
+        fs::create_dir_all(ui_dir.join("assets")).unwrap();
+        fs::write(ui_dir.join("index.html"), "<!doctype html><html><body>ok</body></html>").unwrap();
+        fs::write(ui_dir.join("assets/app.js"), "console.log(1);").unwrap();
+
+        let mut st = ApiState::loopback_minimal(dir.path().to_path_buf(), dir.path().join("db.sqlite"));
+        st.ui_dist_dir = Some(ui_dir);
+        let app = build_router(Arc::new(st));
+
+        // Direct SPA route must return 200 OK HTML
+        let spa = app
+            .clone()
+            .oneshot(Request::builder().uri("/entities").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(spa.status(), StatusCode::OK);
+        assert_eq!(
+            spa.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()),
+            Some("text/html; charset=utf-8")
+        );
+
+        // Existing static asset returns 200
+        let asset_ok = app
+            .clone()
+            .oneshot(Request::builder().uri("/assets/app.js").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(asset_ok.status(), StatusCode::OK);
+
+        // Missing static asset stays 404 (never serves index.html)
+        let asset_missing = app
+            .clone()
+            .oneshot(Request::builder().uri("/assets/missing.js").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(asset_missing.status(), StatusCode::NOT_FOUND);
+
+        // Unknown /api/* route stays 404 JSON
+        let api_missing = app
+            .clone()
+            .oneshot(Request::builder().uri("/api/v1/does-not-exist").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(api_missing.status(), StatusCode::NOT_FOUND);
+        assert_eq!(
+            api_missing.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()),
+            Some("application/json")
+        );
     }
 }

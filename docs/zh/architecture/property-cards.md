@@ -1,21 +1,47 @@
-# 原子属性卡
+# 原子属性卡：只给每个动作写 1 张“身份证”，彻底告别配对爆炸
 
-成对桥接文件（`combo_A_B.yaml`）会随原子数量 N 按 O(N²) 膨胀。原子属性卡让每个条目仅描述自身固有物理与逻辑属性，将编写规模收敛至 O(N)。
+假设你想写清楚一群人在排练或日常互动里“哪两个动作能一起做、哪两个动作会打架”。
+
+## 传统笨办法为什么写不动
+
+如果你去写两两配对说明（`弹吉他_同时_吃面包.yaml`、`弹吉他_同时_翻谱子.yaml`、`翻谱子_同时_喝水.yaml`……）：
+
+- 3 个动作要写 **3 份** 配对文件；
+- 10 个动作要写 **45 份**；
+- 30 个动作要写 **435 份**；
+- 每新增 1 个动作，你得回头补写 30 份！
+
+## `tavernkit` 的省力办法：每张条目只描述自己
+
+把每个动作或道具想象成一张“身份证卡片”：它不用点名提其他动作，只老实交代 **4 件自己的事**——**占了谁、站哪儿靠哪儿、有什么前提、有多紧急**。
 
 ```yaml
 property_card:
-  resources:             # 同一主体同一节拍内单值独占的执行端/工具槽位
-    actor_primary_hand: occupied_target_a
-    actor_secondary_hand: free
-    actor_voice: free
-  supports: [floor_feet] # 维持当前平衡的支点
-  geometry:
-    distance: medium     # far | medium | close
-    relative_height: high # low | level | high
-    facing: front        # front | back | side
-    motion_axis: vertical # static | vertical | fine_sweep
-  requires: {}           # 成立前提（例如 distance: close）
-  priority: 30           # 全局统一数值优先级
+  resources:              # 同一瞬间“不能同时干两件事”的槽位
+    actor_primary_hand: occupied_guitar_neck   # 主力手正在按琴颈
+    actor_secondary_hand: occupied_pick        # 副手正在拿拨片
+    actor_voice: free                          # 嘴是空的，可以说话/唱歌
+  supports: [floor_feet]  # 靠什么保持站稳/坐稳（这里靠双脚踩地）
+  geometry:               # 位置和朝向
+    distance: medium      # 距离：far（远）| medium（中）| close（近）
+    relative_height: level # 高度差：low（低）| level（平齐）| high（高）
+    facing: front         # 朝向：front（正面）| back（背面）| side（侧身）
+    motion_axis: fine_sweep # 动作幅度：static（静止）| vertical（上下）| fine_sweep（精细摆动）
+  requires:               # 成立前提：必须满足才能直接做
+    distance: close
+  priority: 30            # 紧急度数字（越大越优先，具体阶梯见下一篇）
 ```
 
-每张属性卡保持自描述，避免硬编码其他动作的标识符。
+## 用一个日常例子 1 秒看懂
+
+1. 「弹吉他」卡片写着：占了左右两只手，嘴是空的，站着。
+2. 「哼一段副歌」卡片写着：只占嘴，不占手。
+3. 「接住掉下来的谱架」卡片写着：需要 1 只空手，紧急度 `90`（反射保安全）。
+
+这样你根本不用提前写“弹吉他+哼歌”“弹吉他+接谱架”两份配对文件。**新增 1 个动作只需写它自己那 1 张卡**，谁能并发、谁必须先停下松手，全交给下一篇的 [5 条常数裁判规则](./composition-axioms.md) 去判。
+
+## 书写口诀
+
+- 每张卡只写**自己**的物理条件和紧急度；
+- 不在 A 卡片里硬编码 B 动作的名字；
+- 手机改 YAML 时，先改上面 4 个字段之一即可，结构干净、行短、不容易误改其他条目。

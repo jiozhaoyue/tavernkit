@@ -21,6 +21,31 @@ fn sha256_hex(bytes: &[u8]) -> String {
     format!("{:x}", h.finalize())
 }
 
+#[derive(Debug, Default)]
+struct InjectConfig {
+    constant: Option<bool>,
+    position: Option<usize>,
+    depth: Option<usize>,
+    role: Option<usize>,
+    order: Option<usize>,
+}
+
+fn extract_inject_config(data: &serde_yaml::Value) -> (InjectConfig, serde_yaml::Value) {
+    let mut cfg = InjectConfig::default();
+    let mut cleaned = data.clone();
+    if let serde_yaml::Value::Mapping(ref mut map) = cleaned {
+        let key = serde_yaml::Value::String("注入配置".into());
+        if let Some(serde_yaml::Value::Mapping(ic)) = map.remove(&key) {
+            cfg.constant = ic.get(serde_yaml::Value::String("constant".into())).and_then(|v| v.as_bool());
+            cfg.position = ic.get(serde_yaml::Value::String("position".into())).and_then(|v| v.as_u64()).map(|n| n as usize);
+            cfg.depth = ic.get(serde_yaml::Value::String("depth".into())).and_then(|v| v.as_u64()).map(|n| n as usize);
+            cfg.role = ic.get(serde_yaml::Value::String("role".into())).and_then(|v| v.as_u64()).map(|n| n as usize);
+            cfg.order = ic.get(serde_yaml::Value::String("order".into())).and_then(|v| v.as_u64()).map(|n| n as usize);
+        }
+    }
+    (cfg, cleaned)
+}
+
 pub fn build_branch(project_dir: &Path, branch: &str, out_root: &Path) -> Result<BuildOutput, CoreError> {
     let (cfg, bcfg, docs) = resolve_branch_entities(project_dir, branch)?;
     let out_dir = out_root.join(&cfg.name).join(branch);
@@ -32,7 +57,8 @@ pub fn build_branch(project_dir: &Path, branch: &str, out_root: &Path) -> Result
 ", cfg.name, branch);
 
     for (idx, doc) in docs.iter().enumerate() {
-        let prose = flatten_yaml_to_prose(&doc.data, 0);
+        let (inject, cleaned_data) = extract_inject_config(&doc.data);
+        let prose = flatten_yaml_to_prose(&cleaned_data, 0);
         let kws = extract_keywords_from_doc(doc);
         let comment = format!("[{}] {}", doc.domain, doc.display_name);
         entries.insert(
@@ -43,10 +69,12 @@ pub fn build_branch(project_dir: &Path, branch: &str, out_root: &Path) -> Result
                 keysecondary: Vec::new(),
                 comment: comment.clone(),
                 content: prose.clone(),
-                constant: doc.domain == "mechanics",
+                constant: inject.constant.unwrap_or(doc.domain == "mechanics"),
                 selective: true,
-                order: 100 + idx,
-                position: 0,
+                order: inject.order.unwrap_or(100 + idx),
+                position: inject.position.unwrap_or(0),
+                depth: inject.depth,
+                role: inject.role,
                 disable: false,
             },
         );
@@ -177,5 +205,32 @@ stack: [base, layers/au_main]
         assert!(fs::read_to_string(proj.join("entities/characters/hero/base.yaml"))
             .unwrap()
             .contains("测试角色改"));
+    }
+
+    #[test]
+    fn inject_config_overrides_entry_and_strips_from_prose() {
+        let tmp = tempdir().unwrap();
+        let proj = tmp.path();
+        fs::create_dir_all(proj.join("branches")).unwrap();
+        fs::create_dir_all(proj.join("entities/mechanics/guard")).unwrap();
+        fs::write(proj.join("project.yaml"), "name: demo\ndomains: [mechanics]\n").unwrap();
+        fs::write(proj.join("branches/main.yaml"), "description: main\nstack: [base]\n").unwrap();
+        fs::write(
+            proj.join("entities/mechanics/guard/base.yaml"),
+            "机制标识:\n  名称: 护栏\n注入配置:\n  constant: true\n  position: 4\n  depth: 0\n  role: 0\n  order: 999\n规则正文:\n  核心原则: 正文内容\n",
+        )
+        .unwrap();
+
+        let out = build_branch(proj, "main", &proj.join("dist")).unwrap();
+        let raw = fs::read_to_string(out.out_dir.join("worldbook.main.json")).unwrap();
+        let wb: WorldInfoBook = serde_json::from_str(&raw).unwrap();
+        let entry = wb.entries.get("0").unwrap();
+        assert!(entry.constant);
+        assert_eq!(entry.position, 4);
+        assert_eq!(entry.depth, Some(0));
+        assert_eq!(entry.role, Some(0));
+        assert_eq!(entry.order, 999);
+        assert!(!entry.content.contains("注入配置"));
+        assert!(entry.content.contains("正文内容"));
     }
 }

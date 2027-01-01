@@ -53,4 +53,4 @@
 
 | 永久 ID | 能力 | 状态 | 源码 / 入口锚点 | 实态说明 |
 |---|---|---|---|---|
-| `TK-UI-001` | 5 合 1 同构前端（4 层关系画布 + 时间滑块 + 检查器） | `planned` | `ui/README.md` | 须先完成独立前端框架 Grill 后动工 |
+| `TK-UI-001` | 5 合 1 同构前端（基于 `satnaing/shadcn-admin` 模板，全量 29 路由 + 四层关系画布 + 时间滑块 + Monaco Diff） | `implemented` (in progress) | `ui/`、`docs/rfcs/ui-shadcn-admin-workbench.md` | 前端设计 Grill 已冻结并获批（`3dd19bb` 反例已删除归档） |

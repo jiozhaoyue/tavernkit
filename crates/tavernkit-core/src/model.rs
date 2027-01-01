@@ -89,6 +89,10 @@ pub struct WorldInfoEntry {
     pub selective: bool,
     pub order: usize,
     pub position: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub depth: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub role: Option<usize>,
     pub disable: bool,
 }
 

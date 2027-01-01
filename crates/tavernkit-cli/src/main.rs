@@ -1,16 +1,21 @@
 use clap::{Parser, Subcommand};
+use std::collections::BTreeMap;
 use std::fs;
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 use tavernkit_api::{build_router, ApiState};
 use tavernkit_core::{
     apply_live_book, build_branch, build_graph, check_project, consume_unlock_requests,
-    emit_editor_workspace, export_live_book, export_system_prompt, lock_target, sync_quick_notes,
-    triage_notes, unlock_target, verify_locks, LayerFilter, LockKind, PromptExportOptions,
+    emit_editor_workspace, export_live_book, export_system_prompt, lock_target,
+    merge::yaml_to_clean_string, resolve_branch_entities, sync_quick_notes, triage_notes,
+    unlock_target, verify_locks, LayerFilter, LockKind, PromptExportOptions,
 };
-use tavernkit_store::{archive_one_way, run_skills, IndexStore, SkillsActionKind};
+use tavernkit_store::{
+    archive_one_way, git_workspace_status, list_workspace_manifest, run_skills, IndexStore,
+    SkillsActionKind,
+};
 
 #[derive(Parser)]
 #[command(
@@ -179,6 +184,26 @@ enum Cmd {
         #[command(subcommand)]
         action: WorkspaceAction,
     },
+    /// Compare resolved entities between two branches of a project (or unit_id)
+    Diff {
+        project: PathBuf,
+        #[arg(long, default_value = "canon_manga")]
+        from: String,
+        #[arg(long, default_value = "main")]
+        to: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Inspect Git root/submodule cleanliness and verify (or sync) declared skills_sources
+    Sync {
+        #[arg(long, default_value = ".")]
+        workspace: PathBuf,
+        /// Sync skills_sources targets instead of read-only verify
+        #[arg(long)]
+        apply_skills: bool,
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -304,11 +329,108 @@ fn print_skills_report(rep: &tavernkit_store::SkillsRunReport, as_json: bool) ->
     Ok(())
 }
 
+fn resolve_project_arg_from(raw: &Path, start_dir: &Path) -> PathBuf {
+    if raw.is_dir() {
+        return raw.to_path_buf();
+    }
+    let key = raw.to_string_lossy();
+    if key.is_empty() || key.contains('/') || key.contains('\\') {
+        return raw.to_path_buf();
+    }
+    let mut cur = Some(start_dir);
+    for _ in 0..3 {
+        let Some(dir) = cur else { break };
+        if dir.join("workspace.yaml").is_file() {
+            if let Ok(manifest) = list_workspace_manifest(dir) {
+                if let Some(node) = manifest
+                    .nodes
+                    .iter()
+                    .find(|n| n.id.eq_ignore_ascii_case(key.trim()))
+                {
+                    let mut target = dir.join(&node.path);
+                    if let Some(ref sub) = node.project_subpath {
+                        if !sub.trim().is_empty() {
+                            target = target.join(sub.trim());
+                        }
+                    }
+                    if target.is_dir() {
+                        return target;
+                    }
+                }
+            }
+            break;
+        }
+        cur = dir.parent();
+    }
+    raw.to_path_buf()
+}
+
+fn resolve_project_arg(raw: &Path) -> PathBuf {
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    resolve_project_arg_from(raw, &cwd)
+}
+
+fn compute_branch_diff(
+    project: &Path,
+    from: &str,
+    to: &str,
+) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
+    let (_, _, from_docs) = resolve_branch_entities(project, from)?;
+    let (_, _, to_docs) = resolve_branch_entities(project, to)?;
+
+    let from_map: BTreeMap<String, (&tavernkit_core::EntityDoc, String)> = from_docs
+        .iter()
+        .map(|d| (format!("{}/{}", d.domain, d.id), (d, yaml_to_clean_string(&d.data))))
+        .collect();
+    let to_map: BTreeMap<String, (&tavernkit_core::EntityDoc, String)> = to_docs
+        .iter()
+        .map(|d| (format!("{}/{}", d.domain, d.id), (d, yaml_to_clean_string(&d.data))))
+        .collect();
+
+    let mut added = Vec::new();
+    let mut removed = Vec::new();
+    let mut changed = Vec::new();
+
+    for (k, (doc, _)) in &to_map {
+        if !from_map.contains_key(k) {
+            added.push(serde_json::json!({ "key": k, "display_name": doc.display_name }));
+        }
+    }
+    for (k, (doc, _)) in &from_map {
+        if !to_map.contains_key(k) {
+            removed.push(serde_json::json!({ "key": k, "display_name": doc.display_name }));
+        }
+    }
+    for (k, (to_doc, to_yaml)) in &to_map {
+        if let Some((_, from_yaml)) = from_map.get(k) {
+            if from_yaml != to_yaml {
+                changed.push(serde_json::json!({
+                    "key": k,
+                    "display_name": to_doc.display_name,
+                    "sources": to_doc.sources.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
+                }));
+            }
+        }
+    }
+
+    Ok(serde_json::json!({
+        "from": from,
+        "to": to,
+        "added_count": added.len(),
+        "removed_count": removed.len(),
+        "changed_count": changed.len(),
+        "added": added,
+        "removed": removed,
+        "changed": changed,
+    }))
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cli = Cli::parse();
     match cli.cmd {
         Cmd::Check { project, json } => {
+            let project = resolve_project_arg(&project);
             let rep = check_project(&project)?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&rep)?);
@@ -333,6 +455,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             branch,
             out,
         } => {
+            let project = resolve_project_arg(&project);
             let res = build_branch(&project, &branch, &out)?;
             println!(
                 "[tavernkit build] project={} branch={} entities={} out={}",
@@ -353,6 +476,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             filename,
             json,
         } => {
+            let project = resolve_project_arg(&project);
             let opts = PromptExportOptions {
                 branch,
                 filter: LayerFilter {
@@ -382,12 +506,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 branch,
                 out,
             } => {
+                let project = resolve_project_arg(&project);
                 let md = export_live_book(&project, &branch)?;
                 let target = out.unwrap_or_else(|| project.join("LIVE_BOOK.md"));
                 fs::write(&target, md)?;
                 println!("[tavernkit live-book export] wrote {}", target.display());
             }
             LiveBookAction::Apply { project, file } => {
+                let project = resolve_project_arg(&project);
                 let res = apply_live_book(&project, &file)?;
                 println!(
                     "[tavernkit live-book apply] checked={} updated={:?}",
@@ -396,6 +522,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         },
         Cmd::QuickNotes { project, file } => {
+            let project = resolve_project_arg(&project);
             let target = file.unwrap_or_else(|| project.join("QUICK_NOTES.md"));
             let res = sync_quick_notes(&project, &target)?;
             println!(
@@ -411,6 +538,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             branch,
             out,
         } => {
+            let project = resolve_project_arg(&project);
             let g = build_graph(&project, &branch)?;
             let txt = serde_json::to_string_pretty(&g)?;
             if let Some(p) = out {
@@ -426,6 +554,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 branch,
                 db,
             } => {
+                let project = resolve_project_arg(&project);
                 let mut store = IndexStore::open(&db)?;
                 let n = store.rebuild_branch(&project, &branch)?;
                 println!(
@@ -581,6 +710,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             selector,
             reason,
         } => {
+            let project = resolve_project_arg(&project);
             let lock_kind = match kind.as_str() {
                 "yaml-key" | "yaml_key" => LockKind::YamlKey,
                 "md-block" | "md_block" => LockKind::MdBlock,
@@ -598,6 +728,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             id,
             reason,
         } => {
+            let project = resolve_project_arg(&project);
             let entry = unlock_target(&project, &id, &reason)?;
             println!(
                 "[tavernkit unlock] id={} status={:?} reason={}",
@@ -609,6 +740,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             consume_requests,
             json,
         } => {
+            let project = resolve_project_arg(&project);
             let consumed = if consume_requests {
                 consume_unlock_requests(&project, None)?
             } else {
@@ -637,6 +769,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         Cmd::Triage { project, json } => {
+            let project = resolve_project_arg(&project);
             let rep = triage_notes(&project)?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&rep)?);
@@ -677,6 +810,130 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         },
+        Cmd::Diff {
+            project,
+            from,
+            to,
+            json,
+        } => {
+            let project = resolve_project_arg(&project);
+            let diff = compute_branch_diff(&project, &from, &to)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&diff)?);
+            } else {
+                println!(
+                    "[tavernkit diff] project={} {} -> {} (+{} -{} ~{})",
+                    project.display(),
+                    from,
+                    to,
+                    diff["added_count"],
+                    diff["removed_count"],
+                    diff["changed_count"]
+                );
+                if let Some(arr) = diff["added"].as_array() {
+                    for item in arr {
+                        println!("  [+] {} ({})", item["key"].as_str().unwrap_or(""), item["display_name"].as_str().unwrap_or(""));
+                    }
+                }
+                if let Some(arr) = diff["removed"].as_array() {
+                    for item in arr {
+                        println!("  [-] {} ({})", item["key"].as_str().unwrap_or(""), item["display_name"].as_str().unwrap_or(""));
+                    }
+                }
+                if let Some(arr) = diff["changed"].as_array() {
+                    for item in arr {
+                        println!("  [~] {} ({})", item["key"].as_str().unwrap_or(""), item["display_name"].as_str().unwrap_or(""));
+                    }
+                }
+            }
+        }
+        Cmd::Sync {
+            workspace,
+            apply_skills,
+            json,
+        } => {
+            let git_status = git_workspace_status(&workspace)?;
+            let action = if apply_skills {
+                SkillsActionKind::Sync
+            } else {
+                SkillsActionKind::Verify
+            };
+            let skills_report = run_skills(&workspace, action, None)?;
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "git": git_status,
+                        "skills": skills_report,
+                    }))?
+                );
+            } else {
+                println!(
+                    "[tavernkit sync] root={} dirty={} submodules={}",
+                    git_status.root.branch,
+                    git_status.root.dirty_count,
+                    git_status.submodules.len()
+                );
+                for sub in &git_status.submodules {
+                    println!(
+                        "  [GIT] {} ({}) dirty={}",
+                        sub.name, sub.branch, sub.dirty_count
+                    );
+                }
+                print_skills_report(&skills_report, false)?;
+            }
+            if !skills_report.ok {
+                std::process::exit(1);
+            }
+        }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_resolve_unit_id_shorthand() {
+        let base = std::env::temp_dir().join(format!("tk-cli-unit-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let proj = base.join("Lorebooks/DemoWork");
+        fs::create_dir_all(proj.join("entities/characters/hero")).unwrap();
+        fs::write(
+            base.join("workspace.yaml"),
+            "workspace: test\nnodes:\n  - id: demo_work\n    path: Lorebooks/DemoWork\n    kind: work\n    rating: sfw\n",
+        )
+        .unwrap();
+
+        let resolved = resolve_project_arg_from(Path::new("demo_work"), &base);
+        assert_eq!(resolved, proj);
+
+        let direct = resolve_project_arg_from(&proj, &base);
+        assert_eq!(direct, proj);
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn test_compute_branch_diff_detects_added_and_changed() {
+        let base = std::env::temp_dir().join(format!("tk-cli-diff-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(base.join("branches")).unwrap();
+        fs::create_dir_all(base.join("entities/characters/hero/layers")).unwrap();
+        fs::create_dir_all(base.join("entities/characters/extra/layers")).unwrap();
+        fs::write(base.join("project.yaml"), "name: demo\ndomains: [characters]\n").unwrap();
+        fs::write(base.join("branches/a.yaml"), "stack: [base]\n").unwrap();
+        fs::write(base.join("branches/b.yaml"), "stack: [base, layers/au]\n").unwrap();
+        fs::write(base.join("entities/characters/hero/base.yaml"), "姓名: Alice\n").unwrap();
+        fs::write(base.join("entities/characters/hero/layers/au.yaml"), "姓名: Alice AU\n").unwrap();
+        fs::write(base.join("entities/characters/extra/layers/au.yaml"), "姓名: Bob\n").unwrap();
+
+        let diff = compute_branch_diff(&base, "a", "b").unwrap();
+        assert_eq!(diff["added_count"], 1);
+        assert_eq!(diff["changed_count"], 1);
+        assert_eq!(diff["removed_count"], 0);
+
+        let _ = fs::remove_dir_all(&base);
+    }
 }

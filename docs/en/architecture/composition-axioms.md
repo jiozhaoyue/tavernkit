@@ -1,17 +1,30 @@
-# Constant-Size Composition Axioms
+# 5 Universal Rules: Resolve Every Action Combination in Constant Size
 
-Five domain-neutral axioms govern arbitrary combinations of atomic property cards at O(1) rule count.
+Even as your action library grows from 10 to 200 cards, the rule set stays fixed at **5 plain rules**.
 
-| Axiom | Condition | Resolution |
+| Rule | Trigger | Action | Rehearsal Example |
+| --- | --- | --- | --- |
+| **1. Exclusive resources** | Same person's same hand/voice gets 2 jobs in one beat | Split across 2 beats or hand off to a teammate with a free slot | Both hands are on the guitar when wanting to wipe sweat → pause half a beat or let a teammate pass a tissue. |
+| **2. Reachable geometry** | Distance or height mismatches prerequisite | Insert a step closer / crouch, separate big motion from fine adjustments | Two meters from the amp knob → step closer first, then tweak. |
+| **3. Keep balance** | A supporting limb leaves to do another task | State weight shift and new anchor point | Leaning on a wall, then reaching with that hand → plant both feet or lean shoulder first. |
+| **4. Priority ladder** | Two active rules pull in opposite directions | Follow the higher priority number | Routine playing (`30`) while a speaker tips (`100`) → stop and dodge immediately. |
+| **5. Multi-actor spread** | 3 or more actors share the scene | Assign distinct positions and free slots | Four bandmates around a table: note who sits by the door, takes notes, flips charts, pours water. |
+
+## Priority Ladder
+
+```text
+Safety Abort 100 > Reflex 90 > Stable Wrap-Up 80 > Relationship/Emotion 60 > Cover-Up 50 > Routine Action 30
+```
+
+## Cost Comparison
+
+| Metric | Pairwise Files (`combo_A_B`) | Property Card + 5 Rules |
 | --- | --- | --- |
-| **1. Resource Exclusion** | One actor resource slot receives >= 2 targets in one beat | Split into sequential alternating beats or assign an idle actor |
-| **2. Geometric Reachability** | Required distance/height differs from current geometry | Insert posture adjustment and alternate intense vs fine actions |
-| **3. Support Conservation** | Active balance support leaves to perform an action | Record balance shift and constrain the new anchor point |
-| **4. Priority Ladder** | Concurrent rules pull response direction apart | Resolve by numeric rank (`safety 100 > reflex 90 > recovery 80 > relation 60 > facade 50 > default 30`) |
-| **5. Multi-Actor Allocation** | Three or more actors occupy one scene | Assign distinct positions and free slots to preserve balance |
+| Cost to add 1 action | Up to N bridge files | **1 card, 0 bridge files** |
+| Rule count growth | Quadratic (`O(N²)`) | **Fixed at 5 (`O(1)`)** |
+| Prompt footprint | Bloats with pairs | 1 compact rule block + active cards only |
 
-| Metric | Pairwise Enum (`combo_A_B`) | Property Cards + 5 Axioms |
-| --- | --- | --- |
-| Cost per new action | Up to N bridge files | 1 self-contained card, 0 bridge files |
-| Rule count growth | O(N²) | Constant 5 axioms (O(1)) |
-| Runtime prompt cost | Grows with pair count | 1 constant axiom entry + active cards |
+## Current Status
+
+> [!NOTE]
+> Use this format directly in worldbook prompts today. The automated YAML static conflict checker (`TK-CORE-007`) is currently `planned`.
