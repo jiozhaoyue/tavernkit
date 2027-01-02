@@ -255,19 +255,79 @@ fn find_enclosing_lock_project<'a>(root_canon: &Path, target: &'a Path) -> Optio
     None
 }
 
-fn has_active_file_lock(root_canon: &Path, target: &Path) -> Option<String> {
-    let proj_dir = find_enclosing_lock_project(root_canon, target)?;
+fn has_active_file_lock(root_canon: &Path, target: &Path) -> Result<Option<String>, StoreError> {
+    let Some(proj_dir) = find_enclosing_lock_project(root_canon, target) else {
+        return Ok(None);
+    };
     let rel = target
         .strip_prefix(proj_dir)
-        .ok()?
+        .map_err(|_| StoreError::Forbidden("target escapes lock project root".into()))?
         .to_string_lossy()
         .replace('\\', "/");
-    let ledger = tavernkit_core::load_lock_ledger(proj_dir).ok()?;
-    ledger
+    let ledger = tavernkit_core::load_lock_ledger(proj_dir).map_err(|e| {
+        StoreError::Forbidden(format!(
+            "lock ledger unreadable (fail-closed): {e}"
+        ))
+    })?;
+    Ok(ledger
         .locks
         .into_iter()
         .find(|e| e.status == tavernkit_core::LockStatus::Locked && e.file == rel)
-        .map(|e| e.id)
+        .map(|e| e.id))
+}
+
+fn canonical_inside_root(root_canon: &Path, target: &Path) -> Result<(PathBuf, PathBuf), StoreError> {
+    if !target.exists() {
+        let rel = target
+            .strip_prefix(root_canon)
+            .map_err(|_| StoreError::Forbidden("target escapes workspace root".into()))?
+            .to_path_buf();
+        return Ok((rel, target.to_path_buf()));
+    }
+    let canon = fs::canonicalize(target)?;
+    if !canon.starts_with(root_canon) {
+        return Err(StoreError::Forbidden("symlink escapes workspace root".into()));
+    }
+    let rel = canon
+        .strip_prefix(root_canon)
+        .map_err(|_| StoreError::Forbidden("target escapes workspace root".into()))?
+        .to_path_buf();
+    Ok((rel, canon))
+}
+
+fn find_protected_descendant(root_canon: &Path, dir: &Path) -> Result<Option<String>, StoreError> {
+    let entries = fs::read_dir(dir)?;
+    for entry in entries {
+        let entry = entry?;
+        let p = entry.path();
+        let meta = fs::symlink_metadata(&p)?;
+        let (rel, eff) = if meta.file_type().is_symlink() {
+            match fs::canonicalize(&p) {
+                Ok(c) if c.starts_with(root_canon) => {
+                    let r = c.strip_prefix(root_canon).unwrap_or(c.as_path()).to_path_buf();
+                    (r, c)
+                }
+                _ => continue,
+            }
+        } else {
+            let r = p.strip_prefix(root_canon).unwrap_or(p.as_path()).to_path_buf();
+            (r, p.clone())
+        };
+        if is_readonly_rel(&rel) {
+            return Ok(Some(format!("contains protected path '{}'", rel.display())));
+        }
+        if meta.file_type().is_dir() {
+            if let Some(reason) = find_protected_descendant(root_canon, &eff)? {
+                return Ok(Some(reason));
+            }
+        } else if let Some(lock_id) = has_active_file_lock(root_canon, &eff)? {
+            return Ok(Some(format!(
+                "contains actively locked file '{}' (lock '{lock_id}')",
+                rel.display()
+            )));
+        }
+    }
+    Ok(None)
 }
 
 fn write_state_label(ws_root: &Path, clean_rel: &Path, target: &Path) -> String {
@@ -275,8 +335,15 @@ fn write_state_label(ws_root: &Path, clean_rel: &Path, target: &Path) -> String 
         return "protected".into();
     }
     if let Ok(root_canon) = fs::canonicalize(ws_root) {
-        if let Some(lock_id) = has_active_file_lock(&root_canon, target) {
-            return format!("locked:{lock_id}");
+        if let Ok((canon_rel, canon_target)) = canonical_inside_root(&root_canon, target) {
+            if is_readonly_rel(&canon_rel) {
+                return "protected".into();
+            }
+            match has_active_file_lock(&root_canon, &canon_target) {
+                Ok(Some(lock_id)) => return format!("locked:{lock_id}"),
+                Err(_) => return "protected:lock_ledger_error".into(),
+                Ok(None) => {}
+            }
         }
     }
     "editable".into()
@@ -400,8 +467,15 @@ pub fn write_file(
         )));
     }
     let root_canon = fs::canonicalize(ws_root)?;
-    if let Some(proj_dir) = find_enclosing_lock_project(&root_canon, &target) {
-        if let Ok(rel_proj) = target.strip_prefix(proj_dir) {
+    let (canon_rel, canon_target) = canonical_inside_root(&root_canon, &target)?;
+    if is_readonly_rel(&canon_rel) {
+        return Err(StoreError::Forbidden(format!(
+            "protected path is read-only: {}",
+            canon_rel.display()
+        )));
+    }
+    if let Some(proj_dir) = find_enclosing_lock_project(&root_canon, &canon_target) {
+        if let Ok(rel_proj) = canon_target.strip_prefix(proj_dir) {
             let rel_proj_str = rel_proj.to_string_lossy().replace('\\', "/");
             tavernkit_core::locks::verify_pending_file_write(proj_dir, &rel_proj_str, content)
                 .map_err(|e| StoreError::Forbidden(format!("locked: {e}")))?;
@@ -452,6 +526,9 @@ pub fn mkdir_in_workspace(ws_root: &Path, rel: &str) -> Result<String, StoreErro
 
 pub fn soft_delete_file(ws_root: &Path, rel: &str) -> Result<SoftDeleteResult, StoreError> {
     let (clean_rel, target) = resolve_checked(ws_root, rel)?;
+    if clean_rel.as_os_str().is_empty() {
+        return Err(StoreError::Forbidden("cannot delete workspace root".into()));
+    }
     if is_readonly_rel(&clean_rel) {
         return Err(StoreError::Forbidden(format!(
             "protected path is read-only: {}",
@@ -459,14 +536,29 @@ pub fn soft_delete_file(ws_root: &Path, rel: &str) -> Result<SoftDeleteResult, S
         )));
     }
     let root_canon = fs::canonicalize(ws_root)?;
-    if let Some(lock_id) = has_active_file_lock(&root_canon, &target) {
-        return Err(StoreError::Forbidden(format!(
-            "locked: active lock '{lock_id}' blocks deleting {}",
-            clean_rel.display()
-        )));
-    }
     if !target.exists() {
         return Err(StoreError::NotFound(format!("not found: {rel}")));
+    }
+    let (canon_rel, canon_target) = canonical_inside_root(&root_canon, &target)?;
+    if is_readonly_rel(&canon_rel) {
+        return Err(StoreError::Forbidden(format!(
+            "protected path is read-only: {}",
+            canon_rel.display()
+        )));
+    }
+    if let Some(lock_id) = has_active_file_lock(&root_canon, &canon_target)? {
+        return Err(StoreError::Forbidden(format!(
+            "locked: active lock '{lock_id}' blocks deleting {}",
+            canon_rel.display()
+        )));
+    }
+    if canon_target.is_dir() {
+        if let Some(reason) = find_protected_descendant(&root_canon, &canon_target)? {
+            return Err(StoreError::Forbidden(format!(
+                "cannot delete directory '{}': {reason}",
+                clean_rel.display()
+            )));
+        }
     }
     let ts = format!(
         "{}-{}",
@@ -673,5 +765,84 @@ mod tests {
         let res = write_file(&ws, "escape/new_file.txt", "evil", None);
         assert!(matches!(res, Err(StoreError::Forbidden(_))));
         assert!(!outside.join("new_file.txt").exists());
+    }
+
+    #[test]
+    fn test_directory_delete_and_corrupt_ledger_guards() {
+        let dir = tempdir().unwrap();
+        let ws = dir.path();
+        let proj = ws.join("Lorebooks/Sample");
+        fs::create_dir_all(proj.join("originals")).unwrap();
+        fs::write(proj.join("originals/draft.md"), "readonly\n").unwrap();
+        fs::write(proj.join("base.yaml"), "name: alpha\nnote: ok\n").unwrap();
+        tavernkit_core::lock_target(
+            &proj,
+            "L-dir",
+            "base.yaml",
+            tavernkit_core::LockKind::YamlKey,
+            "name",
+            "canon",
+        )
+        .unwrap();
+
+        // Deleting parent directory containing originals/, locks.yaml, or locked file must fail
+        assert!(matches!(
+            soft_delete_file(ws, "Lorebooks/Sample"),
+            Err(StoreError::Forbidden(_))
+        ));
+        assert!(matches!(
+            soft_delete_file(ws, "Lorebooks/Sample/.tavernkit"),
+            Err(StoreError::Forbidden(_))
+        ));
+
+        // Corrupt lock ledger must fail closed on delete and write
+        fs::write(proj.join(".tavernkit/locks.yaml"), "not: [valid: yaml\n").unwrap();
+        assert!(matches!(
+            soft_delete_file(ws, "Lorebooks/Sample/base.yaml"),
+            Err(StoreError::Forbidden(_))
+        ));
+        assert!(matches!(
+            write_file(ws, "Lorebooks/Sample/base.yaml", "name: beta\n", None),
+            Err(StoreError::Forbidden(_))
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_internal_symlink_cannot_bypass_readonly_or_lock() {
+        let dir = tempdir().unwrap();
+        let ws = dir.path();
+        let proj = ws.join("Lorebooks/Sample");
+        fs::create_dir_all(proj.join("originals")).unwrap();
+        fs::write(proj.join("originals/canon.md"), "keep\n").unwrap();
+        fs::write(proj.join("base.yaml"), "name: alpha\n").unwrap();
+        tavernkit_core::lock_target(
+            &proj,
+            "L-sym",
+            "base.yaml",
+            tavernkit_core::LockKind::YamlKey,
+            "name",
+            "canon",
+        )
+        .unwrap();
+        std::os::unix::fs::symlink(proj.join("originals/canon.md"), ws.join("link_orig.md")).unwrap();
+        std::os::unix::fs::symlink(proj.join("base.yaml"), ws.join("link_locked.yaml")).unwrap();
+
+        assert!(matches!(
+            write_file(ws, "link_orig.md", "tampered", None),
+            Err(StoreError::Forbidden(_))
+        ));
+        assert!(matches!(
+            soft_delete_file(ws, "link_orig.md"),
+            Err(StoreError::Forbidden(_))
+        ));
+        assert!(matches!(
+            write_file(ws, "link_locked.yaml", "name: tampered\n", None),
+            Err(StoreError::Forbidden(_))
+        ));
+        assert!(matches!(
+            soft_delete_file(ws, "link_locked.yaml"),
+            Err(StoreError::Forbidden(_))
+        ));
     }
 }

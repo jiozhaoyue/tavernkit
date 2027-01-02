@@ -23,8 +23,8 @@ use tavernkit_core::{
     sync_quick_notes, verify_locks, LayerFilter, PromptExportOptions,
 };
 use tavernkit_store::{
-    archive_one_way, git_workspace_status, list_tree, list_workspace_manifest, mkdir_in_workspace,
-    read_file, soft_delete_file, write_file,
+    archive_one_way, git_workspace_status, is_readonly_rel, list_tree, list_workspace_manifest,
+    mkdir_in_workspace, read_file, soft_delete_file, write_file,
     workspace_fs::{normalize_rel_path, resolve_checked, sha256_hex},
     run_skills, IndexStore, SkillsActionKind, StoreError,
 };
@@ -34,6 +34,7 @@ use tower::ServiceExt;
 
 const MAX_DATASET_BYTES: u64 = 16 * 1024 * 1024;
 const AUTH_MAX_FAILURES: u32 = 5;
+const AUTH_MAX_TRACKED_IPS: usize = 4096;
 const AUTH_WINDOW: Duration = Duration::from_secs(60);
 const CAPTURE_HEADING: &str = "## 随手丢（待自动分拣）\n";
 
@@ -59,6 +60,12 @@ impl AuthLimiter {
     pub fn record_failure(&self, ip: IpAddr) -> bool {
         let mut map = self.attempts.lock().unwrap_or_else(|e| e.into_inner());
         let now = Instant::now();
+        if map.len() >= 1024 {
+            map.retain(|_, (_, since)| now.duration_since(*since) < AUTH_WINDOW);
+        }
+        if map.len() >= AUTH_MAX_TRACKED_IPS && !map.contains_key(&ip) {
+            return true;
+        }
         let entry = map.entry(ip).or_insert((0, now));
         if now.duration_since(entry.1) >= AUTH_WINDOW {
             *entry = (1, now);
@@ -791,10 +798,21 @@ async fn post_build(
         Ok(p) => p,
         Err(e) => return store_err_response(e),
     };
-    let (_rel, out_dir) = match resolve_checked(&st.workspace_root, &body.out) {
+    let (rel_out, out_dir) = match resolve_checked(&st.workspace_root, &body.out) {
         Ok(pair) => pair,
         Err(e) => return store_err_response(e),
     };
+    if is_readonly_rel(&rel_out)
+        || rel_out
+            .components()
+            .any(|c| c.as_os_str().to_string_lossy().eq_ignore_ascii_case(".tavernkit"))
+    {
+        return err_resp(
+            StatusCode::FORBIDDEN,
+            "forbidden_output_dir",
+            "build output cannot target protected originals/ or .tavernkit/ paths",
+        );
+    }
     let root_canon = fs::canonicalize(&st.workspace_root).unwrap_or_else(|_| st.workspace_root.clone());
     let mode = body.mode.unwrap_or(tavernkit_core::CompileMode::Layered);
     match tavernkit_core::build_branch_with_mode(&pdir, &body.branch, &out_dir, mode) {
@@ -927,10 +945,12 @@ async fn post_quick_notes_refresh(
 
 fn sanitize_capture_line(raw: &str) -> String {
     // Keep note content literal while preventing embedded lines from forging headings or lock directives.
-    raw.trim()
-        .replace("\r\n", "\n")
-        .replace("<!-- @lock:", "&lt;!-- @lock:")
-        .replace('\n', "\n  ")
+    let mut s = raw.trim().replace("\r\n", "\n");
+    let lower = s.to_ascii_lowercase();
+    if lower.contains("@lock") || lower.contains("@end") || lower.contains("tavernkit:source") {
+        s = s.replace("<!--", "&lt;!--");
+    }
+    s.replace('\n', "\n  ")
 }
 
 async fn post_capture(
@@ -1336,7 +1356,20 @@ async fn post_export_prompt(
     };
     let out_dir = match body.out_dir {
         Some(ref d) => match resolve_checked(&st.workspace_root, d) {
-            Ok((_rel, resolved)) => resolved,
+            Ok((rel, resolved)) => {
+                if is_readonly_rel(&rel)
+                    || rel
+                        .components()
+                        .any(|c| c.as_os_str().to_string_lossy().eq_ignore_ascii_case(".tavernkit"))
+                {
+                    return err_resp(
+                        StatusCode::FORBIDDEN,
+                        "forbidden_output_dir",
+                        "export output cannot target protected originals/ or .tavernkit/ paths",
+                    );
+                }
+                resolved
+            }
             Err(e) => return store_err_response(e),
         },
         None => st.workspace_root.join(".runtime/prompt-exports").join(&project),
@@ -1637,5 +1670,63 @@ archive_remotes:
             api_missing.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()),
             Some("application/json")
         );
+    }
+
+    #[tokio::test]
+    async fn test_protected_output_dirs_and_capture_sanitize_and_limiter_cap() {
+        let dir = make_workspace();
+        let st = ApiState::loopback_minimal(dir.path().to_path_buf(), dir.path().join("db.sqlite"));
+        let app = build_router(Arc::new(st));
+
+        for bad_out in ["Lorebooks/sample/originals", "Lorebooks/sample/.tavernkit"] {
+            let r_build = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri("/api/v1/projects/sample/build")
+                        .header("content-type", "application/json")
+                        .body(Body::from(format!(r#"{{"branch":"main","out":"{bad_out}"}}"#)))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(r_build.status(), StatusCode::FORBIDDEN, "build {bad_out}");
+
+            let r_exp = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri("/api/v1/projects/sample/export-prompt")
+                        .header("content-type", "application/json")
+                        .body(Body::from(format!(r#"{{"branch":"main","out_dir":"{bad_out}"}}"#)))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(r_exp.status(), StatusCode::FORBIDDEN, "export {bad_out}");
+        }
+
+        // Case/whitespace variations of lock/source directives must be neutralized
+        for sample in [
+            "<!--@lock:start(id=x)-->",
+            "<!--  @LOCK:start(id=x) -->",
+            "<!-- @end -->",
+            "<!-- tavernkit:source=a.yaml -->",
+        ] {
+            let out = sanitize_capture_line(sample);
+            assert!(!out.contains("<!--"), "unsanitized directive: {sample} -> {out}");
+        }
+
+        // AuthLimiter bounds tracked IP entries instead of growing without limit
+        let limiter = AuthLimiter::default();
+        for i in 0..(AUTH_MAX_TRACKED_IPS as u32 + 32) {
+            let octets = i.to_be_bytes();
+            let ip = IpAddr::V4(Ipv4Addr::new(10, octets[1], octets[2], octets[3]));
+            let _ = limiter.record_failure(ip);
+        }
+        let tracked = limiter.attempts.lock().unwrap().len();
+        assert!(tracked <= AUTH_MAX_TRACKED_IPS, "tracked={tracked}");
     }
 }
