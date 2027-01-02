@@ -5,6 +5,7 @@ import {
   ArrowLeft,
   ChevronDown,
   ChevronRight,
+  Copy,
   Download,
   FilePlus2,
   FileText,
@@ -17,7 +18,13 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { api, ApiError } from '@/lib/api'
-import { deriveWriteState, type FileContent, type TreeNode, type WriteState } from '@/lib/types'
+import {
+  deriveWriteState,
+  type CompileMode,
+  type FileContent,
+  type TreeNode,
+  type WriteState,
+} from '@/lib/types'
 import { useApiCfg, useT, useWorkbenchStore } from '@/stores/workbench-store'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
@@ -32,6 +39,13 @@ import {
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { ScrollArea } from '@/components/ui/scroll-area'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { ConfirmDialog } from '@/components/confirm-dialog'
@@ -75,6 +89,7 @@ function FilesPage() {
   const [exportExclude, setExportExclude] = useState('')
   const [exportOnly, setExportOnly] = useState('')
   const [buildOutDir, setBuildOutDir] = useState('.runtime/ui-builds/out')
+  const [buildMode, setBuildMode] = useState<CompileMode>('layered')
   const [buildOpen, setBuildOpen] = useState(false)
   const [pendingSwitchPath, setPendingSwitchPath] = useState<string | null>(null)
 
@@ -246,7 +261,7 @@ function FilesPage() {
   })
 
   const buildMut = useMutation({
-    mutationFn: () => api.build(cfg, activeProject, activeBranch, buildOutDir.trim()),
+    mutationFn: () => api.build(cfg, activeProject, activeBranch, buildOutDir.trim(), buildMode),
     onSuccess: (res) => {
       setBuildOpen(false)
       toast.success(t('overview.buildDone', { dir: String(res.out_dir ?? buildOutDir) }))
@@ -441,9 +456,31 @@ function FilesPage() {
             <>
               <div className='flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-2'>
                 <div className='flex min-w-0 items-center gap-2'>
-                  <span className='truncate text-[13px] font-medium'>
-                    {mode === 'live-book' ? `${activeProject} / LIVE_BOOK.${activeBranch}.md` : activeFile?.path}
+                  <span
+                    className='truncate text-[13px] font-medium'
+                    title={mode === 'live-book' ? `${activeProject} (${activeBranch})` : activeFile?.path}
+                  >
+                    {mode === 'live-book'
+                      ? `${activeProject} · ${t('files.liveBookLabel')} (${activeBranch})`
+                      : activeFile?.path.split('/').pop()}
                   </span>
+                  {mode === 'files' && activeFile && (
+                    <Button
+                      size='icon'
+                      variant='ghost'
+                      className='size-6 shrink-0 text-muted-foreground hover:text-foreground'
+                      title={`${t('files.copyPath')}: ${activeFile.path}`}
+                      aria-label={t('files.copyPath')}
+                      onClick={() => {
+                        void navigator.clipboard.writeText(activeFile.path).then(
+                          () => toast.success(t('files.copiedPath')),
+                          () => toast.error(activeFile.path),
+                        )
+                      }}
+                    >
+                      <Copy className='size-3.5' />
+                    </Button>
+                  )}
                   {serverReadOnly && (
                     <Badge variant='outline' className='border-warn/50 text-warn'>
                       <Lock className='size-3' />
@@ -546,7 +583,7 @@ function FilesPage() {
               )}
 
               {mode === 'files' && activeFile && (
-                <div className='flex flex-wrap items-center justify-between gap-2 border-t border-border bg-card px-4 py-1.5 text-[11px] text-muted-foreground'>
+                <div className='flex flex-wrap items-center justify-between gap-2 border-t border-border bg-card px-4 py-1.5 text-[13px] text-muted-foreground'>
                   <span className='truncate'>
                     {t('files.sha256')}: <span className='font-mono'>{activeFile.sha256.slice(0, 16)}</span>
                   </span>
@@ -606,9 +643,27 @@ function FilesPage() {
           <DialogHeader>
             <DialogTitle>{t('files.buildBranch')}</DialogTitle>
           </DialogHeader>
-          <div className='space-y-2'>
-            <Label>{t('files.outDir')}</Label>
-            <Input value={buildOutDir} onChange={(e) => setBuildOutDir(e.target.value)} className='text-[13px]' />
+          <div className='space-y-3'>
+            <div className='space-y-1.5'>
+              <Label>{t('files.outDir')}</Label>
+              <Input value={buildOutDir} onChange={(e) => setBuildOutDir(e.target.value)} className='text-[13px]' />
+            </div>
+            <div className='space-y-1.5'>
+              <Label htmlFor='files-build-mode'>{t('files.buildMode')}</Label>
+              <Select value={buildMode} onValueChange={(v) => setBuildMode(v as CompileMode)}>
+                <SelectTrigger id='files-build-mode' className='text-[13px]'>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value='layered' className='text-[13px]'>
+                    {t('files.buildLayered')}
+                  </SelectItem>
+                  <SelectItem value='merged' className='text-[13px]'>
+                    {t('files.buildMerged')}
+                  </SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
           </div>
           <DialogFooter>
             <Button variant='outline' onClick={() => setBuildOpen(false)}>{t('common.cancel')}</Button>

@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>tavernkit</title>
+    <style>
+      html, body { margin: 0; height: 100%; background: #1e1f22; color: #eceef2; font-family: system-ui, sans-serif; }
+      body { display: flex; flex-direction: column; }
+      header { display: flex; gap: 6px; padding: 6px 8px; border-bottom: 1px solid rgba(255,255,255,.12); align-items: center; }
+      input { flex: 1; min-width: 0; padding: 5px 8px; border-radius: 6px; border: 1px solid rgba(255,255,255,.16); background: #26282c; color: inherit; font-size: 13px; }
+      button { padding: 5px 10px; border-radius: 6px; border: 1px solid rgba(255,255,255,.18); background: #32353b; color: inherit; font-size: 13px; cursor: pointer; }
+      iframe { flex: 1; width: 100%; border: 0; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <input id="apiBase" type="url" placeholder="http://127.0.0.1:18765" />
+      <button id="applyBtn" type="button">Connect</button>
+    </header>
+    <iframe id="tkFrame" title="tavernkit" sandbox="allow-scripts allow-same-origin allow-forms allow-downloads"></iframe>
+    <script type="module" src="panel.js"></script>
+  </body>
+</html>

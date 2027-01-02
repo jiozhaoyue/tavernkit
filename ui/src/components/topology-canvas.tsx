@@ -49,7 +49,7 @@ export default function TopologyCanvas({
     const inst = rfRef.current
     if (!inst || orientedNodes.length === 0) return
     const timer = window.setTimeout(() => {
-      void inst.fitView({ padding: '10%', duration: 180 })
+      void inst.fitView({ padding: 0.22, duration: 180 })
     }, 80)
     return () => window.clearTimeout(timer)
   }, [fitSignal, orientedNodes.length])
@@ -59,7 +59,7 @@ export default function TopologyCanvas({
       nodes={orientedNodes}
       edges={edges}
       fitView
-      fitViewOptions={{ padding: '10%' }}
+      fitViewOptions={{ padding: 0.22 }}
       minZoom={0.25}
       maxZoom={2}
       onInit={(inst) => {

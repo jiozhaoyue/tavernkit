@@ -10,11 +10,11 @@
 ## 2. Single UI Bundle (`ui/dist`) Across All Visual Hosts
 - **One UI source of truth**: every visual host loads the exact same `ui/dist` bundle (built from `satnaing/shadcn-admin` baseline: React 19 + Vite + `shadcn/ui` + Radix + TanStack + lazy `@xyflow/react` + lazy `Monaco Editor`).
 - **Supported hosts**:
-  1. Standalone WebUI (desktop & mobile PWA)
+  1. Standalone WebUI (desktop & mobile PWA, served directly from `ui/dist` with `base: './'` and hash routing)
   2. Tauri Desktop / Mobile App (planned thin wrapper)
   3. VS Code Extension (planned thin wrapper — **sidebar Webview** passes `host: 'vscode-sidebar'` / `layout: 'compact'` so the same `ui/dist` defaults to a focused compact view; **editor tab** expands the exact same bundle into the full workbench)
-  4. SillyTavern Frontend Extension (`adapters/st-frontend-extension/`)
-  5. Tavern Helper Script / Userscript / Browser Extension
+  4. SillyTavern Frontend Extension (`adapters/st-frontend-extension/`, implemented)
+  5. Tavern Helper Script (`adapters/helper-script/index.js`, implemented), Userscript (`adapters/userscript/tavernkit.user.js`, implemented), and Browser Extension MV3 Side Panel (`adapters/browser-extension/`, implemented)
 - Embedded hosts mount a sandboxed `<iframe>` or Webview pointing to `ui/dist` and communicate strictly via 4 typed `postMessage` primitives (`HostBridge`):
   1. `getApiBase`
   2. `getAuthToken`

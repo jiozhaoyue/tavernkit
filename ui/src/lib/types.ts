@@ -237,6 +237,29 @@ export function totalGitDirtyCount(status: GitStatusReport | undefined): number 
   return (status.root?.dirty_count ?? 0) + status.submodules.reduce((acc, s) => acc + s.dirty_count, 0)
 }
 
+export const CompileModeSchema = z.enum(['layered', 'merged'])
+
+export const BranchDiffItemSchema = z.object({
+  key: z.string(),
+  display_name: z.string(),
+  sources: z.array(z.string()).optional().default([]),
+})
+
+export const BranchDiffReportSchema = z.object({
+  from: z.string(),
+  to: z.string(),
+  added_count: z.number(),
+  removed_count: z.number(),
+  changed_count: z.number(),
+  added: z.array(BranchDiffItemSchema).optional().default([]),
+  removed: z.array(BranchDiffItemSchema).optional().default([]),
+  changed: z.array(BranchDiffItemSchema).optional().default([]),
+})
+
+export type CompileMode = z.infer<typeof CompileModeSchema>
+export type BranchDiffItem = z.infer<typeof BranchDiffItemSchema>
+export type BranchDiffReport = z.infer<typeof BranchDiffReportSchema>
+
 export type Health = z.infer<typeof HealthSchema>
 export type WorkspaceManifest = z.infer<typeof WorkspaceManifestSchema>
 export type ProjectSummary = z.infer<typeof ProjectSummarySchema>

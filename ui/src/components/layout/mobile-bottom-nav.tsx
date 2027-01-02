@@ -30,7 +30,7 @@ export function MobileBottomNav() {
           key={item.to}
           to={item.to}
           className={cn(
-            'flex flex-1 flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors',
+            'flex flex-1 flex-col items-center justify-center gap-0.5 text-[13px] font-medium transition-colors',
             item.active ? 'text-primary' : 'text-muted-foreground hover:text-foreground',
           )}
         >
@@ -41,7 +41,7 @@ export function MobileBottomNav() {
       <button
         type='button'
         onClick={() => setOpenMobile(true)}
-        className='flex flex-1 flex-col items-center justify-center gap-0.5 text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground'
+        className='flex flex-1 flex-col items-center justify-center gap-0.5 text-[13px] font-medium text-muted-foreground transition-colors hover:text-foreground'
       >
         <Menu className='size-4' />
         <span className='truncate'>{t('nav.more')}</span>

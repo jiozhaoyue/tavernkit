@@ -4,7 +4,8 @@ import { Link, Outlet, useLocation } from '@tanstack/react-router'
 import { AlertTriangle, Languages, Maximize2, ShieldAlert } from 'lucide-react'
 import { api, ApiError } from '@/lib/api'
 import { getCookie } from '@/lib/cookies'
-import { createHostBridgeClient, isEmbedded } from '@/lib/host-bridge'
+import { createHostBridgeClient, isEmbedded, subscribeHostThemeChanges } from '@/lib/host-bridge'
+import { applyHostSmartTheme } from '@/lib/host-theme'
 import { cn } from '@/lib/utils'
 import { LayoutProvider } from '@/context/layout-provider'
 import { SearchProvider } from '@/context/search-provider'
@@ -52,11 +53,14 @@ export function AppShell() {
       client.getApiBase(),
       client.getAuthToken(),
       client.getHostContext(),
-    ]).then(([baseRes, tokRes, ctxRes]) => {
+      client.getHostTheme(),
+    ]).then(([baseRes, tokRes, ctxRes, themeRes]) => {
       if (baseRes.status === 'fulfilled' && typeof baseRes.value === 'string') setApiBaseUrl(baseRes.value)
       if (tokRes.status === 'fulfilled' && typeof tokRes.value === 'string') setApiToken(tokRes.value)
       if (ctxRes.status === 'fulfilled' && ctxRes.value) setHostContext(ctxRes.value)
+      if (themeRes.status === 'fulfilled' && themeRes.value) applyHostSmartTheme(themeRes.value)
     })
+    return subscribeHostThemeChanges((vars) => applyHostSmartTheme(vars))
   }, [setApiBaseUrl, setApiToken, setHostContext])
 
   const healthQ = useQuery({
@@ -104,7 +108,7 @@ export function AppShell() {
         <div className='flex min-h-svh w-full flex-col bg-background text-foreground'>
           <header className='sticky top-0 z-40 space-y-2 border-b border-border bg-sidebar p-2.5'>
             <div className='flex items-center gap-2'>
-              <Badge variant='secondary' className='shrink-0 text-[11px]'>
+              <Badge variant='secondary' className='shrink-0 text-[13px]'>
                 {t('nav.compactLabel')}
               </Badge>
               <Button
@@ -140,7 +144,7 @@ export function AppShell() {
                     ))}
                   </SelectContent>
                 </Select>
-                <Badge variant='outline' className='shrink-0 text-[11px]'>
+                <Badge variant='outline' className='shrink-0 text-[13px]'>
                   {activeBranch}
                 </Badge>
               </div>
@@ -184,16 +188,16 @@ export function AppShell() {
               <Search placeholder={t('nav.commandHint')} className='hidden sm:flex' />
               {activeProject && (
                 <div className='flex min-w-0 items-center gap-1.5 md:hidden'>
-                  <span className='truncate text-xs font-medium'>{activeProject}</span>
-                  <Badge variant='outline' className='hidden shrink-0 px-1.5 py-0 text-[10px] min-[360px]:inline-flex'>
+                  <span className='truncate text-[13px] font-medium'>{activeProject}</span>
+                  <Badge variant='outline' className='hidden shrink-0 px-1.5 py-0 text-[13px] min-[360px]:inline-flex'>
                     {activeBranch}
                   </Badge>
                 </div>
               )}
               <div className='ms-auto flex shrink-0 items-center gap-1.5 sm:gap-2'>
                 {healthQ.data?.read_only && (
-                  <Badge variant='outline' className='border-warn/50 px-1.5 text-[11px] text-warn'>
-                    <AlertTriangle className='size-3' />
+                  <Badge variant='outline' className='border-warn/50 px-1.5 text-[13px] text-warn'>
+                    <AlertTriangle className='size-3.5' />
                     <span className='hidden sm:inline'>{t('common.readOnly')}</span>
                   </Badge>
                 )}

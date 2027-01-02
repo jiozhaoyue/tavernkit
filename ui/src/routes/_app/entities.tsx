@@ -122,7 +122,7 @@ function EntitiesPage() {
         <div>
           <h1 className='text-2xl font-semibold tracking-tight'>{t('entities.title')}</h1>
           <p className='mt-0.5 text-[13px] text-muted-foreground tabular-nums'>
-            {activeBranch} · {filtered.length} / {entities.length}
+            {activeBranch} · {t('entities.countOf', { shown: filtered.length, total: entities.length })}
           </p>
         </div>
       </div>
@@ -199,8 +199,8 @@ function EntitiesPage() {
                         {t('entities.layers')}: {ent.sources.length}
                       </span>
                       {entLocks.length > 0 && (
-                        <Badge variant='outline' className='border-warn/50 px-1.5 py-0 text-[10px] text-warn'>
-                          <Lock className='size-2.5' />
+                        <Badge variant='outline' className='border-warn/50 px-1.5 py-0 text-[13px] text-warn'>
+                          <Lock className='size-3' />
                           {entLocks.length}
                         </Badge>
                       )}
@@ -269,8 +269,9 @@ function EntitiesPage() {
             <>
               <SheetHeader>
                 <SheetTitle>{selected.display_name}</SheetTitle>
-                <div className='text-[13px] text-muted-foreground'>
-                  {selected.domain} / {selected.id}
+                <div className='flex flex-wrap items-center gap-1.5 text-[13px] text-muted-foreground'>
+                  <Badge variant='secondary'>{selected.domain}</Badge>
+                  <span>{selected.id}</span>
                 </div>
               </SheetHeader>
               <div className='mt-6 space-y-5 px-4'>

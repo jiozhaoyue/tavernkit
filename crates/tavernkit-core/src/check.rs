@@ -152,6 +152,7 @@ pub fn check_project(project_dir: &Path) -> Result<CheckReport, CoreError> {
                 if let Ok((entries, _)) = compile_branch_entries(&docs, CompileMode::Layered) {
                     issues.extend(check_recursion_health(br, &entries));
                 }
+                issues.extend(check_composition_axioms(br, &docs));
             }
             Err(e) => {
                 issues.push(CheckIssue {
@@ -191,6 +192,165 @@ pub fn check_project(project_dir: &Path) -> Result<CheckReport, CoreError> {
 
 const RECURSION_FANOUT_WARN_THRESHOLD: usize = 5;
 const RECURSION_DEPTH_WARN_THRESHOLD: usize = 4;
+
+fn get_card_strings(card: &serde_yaml::Value, keys: &[&str]) -> Vec<String> {
+    for k in keys {
+        if let Some(arr) = card.get(*k).and_then(|v| v.as_sequence()) {
+            return arr
+                .iter()
+                .filter_map(|x| x.as_str().map(|s| s.trim().to_string()))
+                .filter(|s| !s.is_empty())
+                .collect();
+        }
+    }
+    Vec::new()
+}
+
+fn get_card_str<'a>(card: &'a serde_yaml::Value, keys: &[&str]) -> Option<&'a str> {
+    for k in keys {
+        if let Some(s) = card.get(*k).and_then(|v| v.as_str()) {
+            let trimmed = s.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed);
+            }
+        }
+    }
+    None
+}
+
+fn get_card_i64(card: &serde_yaml::Value, keys: &[&str]) -> Option<i64> {
+    for k in keys {
+        if let Some(n) = card.get(*k).and_then(|v| v.as_i64()) {
+            return Some(n);
+        }
+    }
+    None
+}
+
+/// Validates generic property cards against the 5 constant composition axioms (`TK-CORE-007`):
+/// 1. exclusive slot collision without priority separation,
+/// 2. missing prerequisite/reach reference,
+/// 3. support conservation drop (releasing a required support slot),
+/// 4. priority ladder range (0..=100),
+/// 5. multi-actor position/free-hand declarations for >=3 actors.
+pub fn check_composition_axioms(
+    branch: &str,
+    docs: &[crate::model::EntityDoc],
+) -> Vec<CheckIssue> {
+    let mut issues = Vec::new();
+    let entity_ids: BTreeSet<String> = docs.iter().map(|d| d.id.clone()).collect();
+    let full_ids: BTreeSet<String> = docs.iter().map(|d| format!("{}/{}", d.domain, d.id)).collect();
+
+    struct CardInfo {
+        owner: String,
+        group: String,
+        priority: Option<i64>,
+        slots: Vec<String>,
+    }
+
+    let mut cards: Vec<CardInfo> = Vec::new();
+
+    for doc in docs {
+        let card = match doc.data.get("property_card").or_else(|| doc.data.get("属性卡")) {
+            Some(c) if c.is_mapping() => c,
+            _ => continue,
+        };
+        let owner = format!("{}/{}", doc.domain, doc.id);
+        let group = get_card_str(card, &["exclusive_group", "互斥组", "group", "组别"])
+            .unwrap_or("default")
+            .to_string();
+        let priority = get_card_i64(card, &["priority", "优先级"]);
+        let slots = get_card_strings(card, &["occupied_slots", "占用槽位"]);
+        let support = get_card_strings(card, &["requires_support", "支撑来源"]);
+        let releases = get_card_strings(card, &["releases_slots", "释放槽位"]);
+        let requires = get_card_strings(card, &["requires", "前提动作"]);
+        let actors = get_card_strings(card, &["actors", "多角色"]);
+
+        // Axiom 4: priority range
+        if let Some(p) = priority {
+            if !(0..=100).contains(&p) {
+                issues.push(CheckIssue {
+                    severity: Severity::Warning,
+                    gate: "axiom_priority_range".into(),
+                    path: format!("branch:{branch} -> {owner}"),
+                    message: format!("Property card priority {p} is outside ladder 0..=100"),
+                });
+            }
+        }
+
+        // Axiom 3: support conservation
+        for rel in &releases {
+            if support.iter().any(|s| s == rel) {
+                issues.push(CheckIssue {
+                    severity: Severity::Warning,
+                    gate: "axiom_support_drop".into(),
+                    path: format!("branch:{branch} -> {owner}"),
+                    message: format!("Card releases slot '{rel}' while still declaring it in requires_support"),
+                });
+            }
+        }
+
+        // Axiom 2: reach/prerequisite target exists
+        for req in &requires {
+            if !entity_ids.contains(req) && !full_ids.contains(req) {
+                issues.push(CheckIssue {
+                    severity: Severity::Warning,
+                    gate: "axiom_reach_missing".into(),
+                    path: format!("branch:{branch} -> {owner}"),
+                    message: format!("Property card prerequisite '{req}' not found in branch '{branch}'"),
+                });
+            }
+        }
+
+        // Axiom 5: >=3 actors must declare positions or free hands
+        if actors.len() >= 3 {
+            let has_pos = card.get("positions").or_else(|| card.get("站位")).is_some();
+            let has_free = card.get("free_hands").or_else(|| card.get("空闲手")).is_some();
+            if !has_pos && !has_free {
+                issues.push(CheckIssue {
+                    severity: Severity::Warning,
+                    gate: "axiom_actor_positions".into(),
+                    path: format!("branch:{branch} -> {owner}"),
+                    message: format!("Card involves {} actors without declaring positions or free_hands", actors.len()),
+                });
+            }
+        }
+
+        cards.push(CardInfo { owner, group, priority, slots });
+    }
+
+    // Axiom 1: resource slot collision within the same exclusive group when priority ties
+    let mut slot_owners: BTreeMap<(String, String), Vec<(String, Option<i64>)>> = BTreeMap::new();
+    for c in &cards {
+        for s in &c.slots {
+            slot_owners
+                .entry((c.group.clone(), s.clone()))
+                .or_default()
+                .push((c.owner.clone(), c.priority));
+        }
+    }
+    for ((group, slot), owners) in slot_owners {
+        if owners.len() < 2 {
+            continue;
+        }
+        let distinct_priorities: BTreeSet<Option<i64>> = owners.iter().map(|(_, p)| *p).collect();
+        if distinct_priorities.len() == 1 {
+            let names: Vec<String> = owners.iter().map(|(o, _)| o.clone()).collect();
+            issues.push(CheckIssue {
+                severity: Severity::Warning,
+                gate: "axiom_slot_conflict".into(),
+                path: format!("branch:{branch} -> group:{group}"),
+                message: format!(
+                    "Slot '{slot}' collides across [{}] with identical priority {:?}",
+                    names.join(", "),
+                    owners[0].1
+                ),
+            });
+        }
+    }
+
+    issues
+}
 
 fn entry_matches_content(source: &WorldInfoEntry, target: &WorldInfoEntry) -> bool {
     target.key.iter().any(|k| {

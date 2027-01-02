@@ -5,6 +5,7 @@ export type HostBridgeMethod =
   | 'getApiBase'
   | 'getAuthToken'
   | 'getHostContext'
+  | 'getHostTheme'
   | 'quickCapture'
 
 export type HostKind =
@@ -103,6 +104,23 @@ export function createHostBridgeClient(allowedOrigin?: string) {
     getApiBase: () => call<string>('getApiBase'),
     getAuthToken: () => call<string>('getAuthToken'),
     getHostContext: () => call<HostContext>('getHostContext'),
+    getHostTheme: () => call<Record<string, string>>('getHostTheme'),
     quickCapture: (project: string, text: string) => call<{ status: string }>('quickCapture', { project, text }),
   }
+}
+
+export function subscribeHostThemeChanges(
+  onTheme: (vars: Record<string, string>) => void,
+  allowedOrigin?: string,
+): () => void {
+  if (typeof window === 'undefined' || !isEmbedded()) return () => undefined
+  const expectedOrigin = allowedOrigin || (document.referrer ? new URL(document.referrer).origin : window.location.origin)
+  const onMsg = (ev: MessageEvent) => {
+    if (ev.source !== window.parent || ev.origin !== expectedOrigin) return
+    const data = ev.data as { channel?: string; event?: string; payload?: Record<string, string> } | null
+    if (!data || data.channel !== 'tavernkit-host-bridge' || data.event !== 'themeChanged') return
+    if (data.payload && typeof data.payload === 'object') onTheme(data.payload)
+  }
+  window.addEventListener('message', onMsg)
+  return () => window.removeEventListener('message', onMsg)
 }

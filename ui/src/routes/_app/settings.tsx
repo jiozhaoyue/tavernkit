@@ -1,10 +1,11 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
-import { Plus, Trash2 } from 'lucide-react'
+import { Download, Eye, Palette, Plus, RotateCcw, Trash2, Upload } from 'lucide-react'
 import { toast } from 'sonner'
 import { useTheme } from '@/context/theme-provider'
 import { isEmbedded, type HostKind } from '@/lib/host-bridge'
+import { getDefaultThemeCss, triggerCssDownload } from '@/lib/theme-pack'
 import { useT, useWorkbenchStore } from '@/stores/workbench-store'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -18,6 +19,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { Textarea } from '@/components/ui/textarea'
 import { PasswordInput } from '@/components/password-input'
 import { Main } from '@/components/layout/main'
 
@@ -40,7 +42,16 @@ const HOST_KINDS: HostKind[] = [
 function SettingsPage() {
   const t = useT()
   const qc = useQueryClient()
-  const { theme, setTheme } = useTheme()
+  const {
+    theme,
+    setTheme,
+    customPack,
+    previewCss,
+    lastPackResult,
+    saveThemePack,
+    resetThemePack,
+    setPreviewThemeCss,
+  } = useTheme()
   const apiBaseUrl = useWorkbenchStore((s) => s.apiBaseUrl)
   const apiEndpoints = useWorkbenchStore((s) => s.apiEndpoints)
   const apiToken = useWorkbenchStore((s) => s.apiToken)
@@ -60,6 +71,36 @@ function SettingsPage() {
   const [simHost, setSimHost] = useState<HostKind>(hostContext.host)
   const [simLayout, setSimLayout] = useState<'full' | 'compact'>(hostContext.layout ?? 'full')
   const [simCharacter, setSimCharacter] = useState(hostContext.character ?? '')
+  const [packName, setPackName] = useState(customPack?.name ?? '')
+  const [packCss, setPackCss] = useState(customPack?.css ?? '')
+  const fileInputRef = useRef<HTMLInputElement | null>(null)
+
+  async function handleImportCssFile(file: File | null) {
+    if (!file) return
+    const text = await file.text()
+    setPackName(file.name)
+    setPackCss(text)
+    setPreviewThemeCss(text)
+  }
+
+  function handleSavePack() {
+    const res = saveThemePack(packName || 'custom-theme.css', packCss)
+    if (res.rejected || res.declarationCount === 0) {
+      toast.error(t('settings.themePackInvalid'))
+      return
+    }
+    if (res.warnings.length > 0) {
+      toast.warning(t('settings.themePackWarnings', { n: res.warnings.length }))
+    }
+    toast.success(t('settings.themePackSaved'))
+  }
+
+  function handleResetPack() {
+    resetThemePack()
+    setPackName('')
+    setPackCss('')
+    toast.success(t('settings.themePackResetDone'))
+  }
 
   function applyConn() {
     setApiBaseUrl(baseDraft)
@@ -296,9 +337,11 @@ function SettingsPage() {
                 />
               </div>
               <div className='flex flex-wrap items-center justify-between gap-2 pt-1'>
-                <span className='text-xs text-muted-foreground'>
-                  {t('settings.currentContext')}: {hostContext.host} / {hostContext.layout ?? 'full'}
-                </span>
+                <div className='flex flex-wrap items-center gap-1.5 text-[13px] text-muted-foreground'>
+                  <span>{t('settings.currentContext')}:</span>
+                  <Badge variant='secondary'>{hostContext.host}</Badge>
+                  <Badge variant='outline'>{hostContext.layout ?? 'full'}</Badge>
+                </div>
                 <Button
                   size='sm'
                   variant='outline'
@@ -318,6 +361,103 @@ function SettingsPage() {
           </Card>
         </div>
       </div>
+
+      <Card>
+        <CardHeader>
+          <div className='flex flex-wrap items-center justify-between gap-2'>
+            <CardTitle className='flex items-center gap-2 text-base'>
+              <Palette className='size-4 text-info' />
+              {t('settings.themePackTitle')}
+            </CardTitle>
+            <Badge variant={customPack ? 'default' : 'secondary'}>
+              {t('settings.themePackActive')}: {customPack ? customPack.name : t('settings.themePackBuiltIn')}
+            </Badge>
+          </div>
+          <CardDescription className='text-[13px]'>{t('settings.themePackDesc')}</CardDescription>
+        </CardHeader>
+        <CardContent className='space-y-4'>
+          <div className='grid gap-3 md:grid-cols-2'>
+            <div className='space-y-1.5'>
+              <Label htmlFor='theme-pack-name'>{t('settings.themePackName')}</Label>
+              <Input
+                id='theme-pack-name'
+                value={packName}
+                onChange={(e) => setPackName(e.target.value)}
+                placeholder='warm-slate.css'
+                className='text-[13px]'
+              />
+            </div>
+            <div className='flex flex-wrap items-end gap-2'>
+              <input
+                ref={fileInputRef}
+                type='file'
+                accept='.css,text/css'
+                className='hidden'
+                onChange={(e) => {
+                  const f = e.target.files?.[0] ?? null
+                  void handleImportCssFile(f)
+                  e.currentTarget.value = ''
+                }}
+              />
+              <Button size='sm' variant='outline' onClick={() => fileInputRef.current?.click()}>
+                <Upload className='size-4' />
+                {t('settings.themePackImportFile')}
+              </Button>
+              <Button
+                size='sm'
+                variant='outline'
+                onClick={() => triggerCssDownload('tavernkit-default-dark.css', getDefaultThemeCss('dark'))}
+              >
+                <Download className='size-4' />
+                {t('settings.themePackExportDark')}
+              </Button>
+            </div>
+          </div>
+
+          <div className='space-y-1.5'>
+            <Label htmlFor='theme-pack-css'>{t('settings.themePackCss')}</Label>
+            <Textarea
+              id='theme-pack-css'
+              rows={7}
+              value={packCss}
+              onChange={(e) => setPackCss(e.target.value)}
+              placeholder={t('settings.themePackPlaceholder')}
+              className='text-[13px]'
+            />
+          </div>
+
+          {lastPackResult && lastPackResult.warnings.length > 0 && (
+            <div className='rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-[13px] text-warn'>
+              {t('settings.themePackWarnings', { n: lastPackResult.warnings.length })}
+            </div>
+          )}
+
+          <div className='flex flex-wrap items-center gap-2'>
+            <Button size='sm' onClick={handleSavePack} disabled={!packCss.trim()}>
+              {t('settings.themePackApplySave')}
+            </Button>
+            {previewCss !== null ? (
+              <Button size='sm' variant='secondary' onClick={() => setPreviewThemeCss(null)}>
+                {t('settings.themePackCancelPreview')}
+              </Button>
+            ) : (
+              <Button
+                size='sm'
+                variant='outline'
+                disabled={!packCss.trim()}
+                onClick={() => setPreviewThemeCss(packCss)}
+              >
+                <Eye className='size-4' />
+                {t('settings.themePackPreview')}
+              </Button>
+            )}
+            <Button size='sm' variant='ghost' onClick={handleResetPack}>
+              <RotateCcw className='size-4' />
+              {t('settings.themePackReset')}
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
     </Main>
   )
 }

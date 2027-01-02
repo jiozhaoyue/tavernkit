@@ -1,0 +1,59 @@
+/* tavernkit built-in theme pack: Calm Paper Light
+ * Mirrors default-dark.css using the exact same semantic CSS variables.
+ */
+:root,
+:root.light,
+.light,
+[data-tk-theme='light'] {
+  --radius: 0.625rem;
+  --background: oklch(0.982 0.002 250);
+  --foreground: oklch(0.185 0.006 260);
+  --card: oklch(0.998 0 0);
+  --card-foreground: oklch(0.185 0.006 260);
+  --popover: oklch(0.998 0 0);
+  --popover-foreground: oklch(0.185 0.006 260);
+  --primary: oklch(0.22 0.008 260);
+  --primary-foreground: oklch(0.985 0 0);
+  --secondary: oklch(0.955 0.003 250);
+  --secondary-foreground: oklch(0.22 0.008 260);
+  --muted: oklch(0.948 0.003 250);
+  --muted-foreground: oklch(0.45 0.008 260);
+  --accent: oklch(0.935 0.005 250);
+  --accent-foreground: oklch(0.185 0.006 260);
+  --destructive: oklch(0.56 0.23 26);
+  --border: oklch(0.89 0.004 250);
+  --input: oklch(0.865 0.005 250);
+  --ring: oklch(0.55 0.16 255);
+  --ok: oklch(0.53 0.16 150);
+  --warn: oklch(0.64 0.17 75);
+  --info: oklch(0.54 0.17 252);
+  --chart-1: oklch(0.50 0.22 255);
+  --chart-2: oklch(0.58 0.15 162);
+  --chart-3: oklch(0.64 0.17 75);
+  --chart-4: oklch(0.56 0.20 302);
+  --chart-5: oklch(0.56 0.23 26);
+  --sidebar: oklch(0.962 0.003 250);
+  --sidebar-foreground: oklch(0.195 0.006 260);
+  --sidebar-primary: oklch(0.50 0.19 255);
+  --sidebar-primary-foreground: oklch(0.99 0 0);
+  --sidebar-accent: oklch(0.922 0.005 250);
+  --sidebar-accent-foreground: oklch(0.185 0.006 260);
+  --sidebar-border: oklch(0.89 0.004 250);
+  --sidebar-ring: oklch(0.55 0.16 255);
+
+  /* RFC semantic aliases for community CSS theme packs */
+  --tk-bg: var(--background);
+  --tk-surface: var(--card);
+  --tk-surface-raised: var(--popover);
+  --tk-border: var(--border);
+  --tk-text: var(--foreground);
+  --tk-text-muted: var(--muted-foreground);
+  --tk-accent: var(--sidebar-primary);
+  --tk-accent-soft: var(--accent);
+  --tk-success: var(--ok);
+  --tk-warning: var(--warn);
+  --tk-danger: var(--destructive);
+  --tk-radius-card: var(--radius);
+  --tk-font-ui: var(--font-sans);
+  --tk-font-editor: var(--font-mono);
+}

@@ -6,6 +6,7 @@ pub mod live_book;
 pub mod locks;
 pub mod triage;
 pub mod workspace_editor;
+pub mod workspace_graph;
 pub mod merge;
 pub mod model;
 pub mod prompt_export;
@@ -14,7 +15,10 @@ pub mod quick_notes;
 pub use build::{
     build_branch, build_branch_with_mode, compile_branch_entries, BuildOutput, CompileMode,
 };
-pub use check::{check_project, check_recursion_health, CheckIssue, CheckReport, Severity};
+pub use check::{
+    check_composition_axioms, check_project, check_recursion_health, CheckIssue, CheckReport,
+    Severity,
+};
 pub use diff::{diff_branches, BranchDiffItem, BranchDiffReport};
 pub use graph::{build_graph, GraphData};
 pub use live_book::{apply_live_book, export_live_book, LiveBookApplyResult};
@@ -34,3 +38,6 @@ pub use locks::{
 };
 pub use triage::{triage_notes, TriageItem, TriageReport, TriageVerdict};
 pub use workspace_editor::{emit_editor_workspace, EmittedWorkspace};
+pub use workspace_graph::{
+    build_workspace_graph, check_workspace_links, WorkspaceCheckReport, WorkspaceGraphData,
+};

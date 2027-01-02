@@ -55,7 +55,41 @@ for (const file of files) {
   }
 }
 
-// Gate 3: Zod backend contract checks (prevent guessed fields like dirty?: boolean)
+// Gate 3: forbid sub-13px arbitrary text and exposed " / " separators in creator routes/layout (WEB-UI-05)
+for (const file of files) {
+  const rel = path.relative(path.resolve(srcDir, '..'), file).replace(/\\/g, '/')
+  if (!rel.startsWith('src/routes/_app/') && !rel.startsWith('src/components/layout/')) continue
+  const lines = fs.readFileSync(file, 'utf8').split(/\r?\n/)
+  lines.forEach((line, idx) => {
+    if (/\btext-\[(?:[0-9]|1[0-2])px\]/.test(line)) {
+      errors.push(`[sub-13px] ${rel}:${idx + 1}: ${line.trim()}`)
+    }
+    const stripped = line.replace(/^\s*\/\/.*$/, '').replace(/\/\*.*?\*\//g, '')
+    if (/\}\s+\/\s+\{/.test(stripped) || /`[^`]*\s\/\s[^`]*`/.test(stripped)) {
+      errors.push(`[slash-separator] ${rel}:${idx + 1}: ${line.trim()}`)
+    }
+  })
+}
+
+// Gate 4: verify built-in CSS theme packs follow the safe theme-pack contract
+for (const name of ['default-dark.css', 'default-light.css']) {
+  const themeFile = path.join(srcDir, 'styles', 'themes', name)
+  if (!fs.existsSync(themeFile)) {
+    errors.push(`[theme-pack] missing built-in theme file: src/styles/themes/${name}`)
+    continue
+  }
+  const raw = fs.readFileSync(themeFile, 'utf8')
+  if (/@import\b|url\s*\(|expression\s*\(|<\s*\/?\s*style/i.test(raw)) {
+    errors.push(`[theme-pack] forbidden construct inside src/styles/themes/${name}`)
+  }
+  for (const required of ['--background:', '--foreground:', '--tk-bg:', '--tk-accent:']) {
+    if (!raw.includes(required)) {
+      errors.push(`[theme-pack] missing token ${required} in src/styles/themes/${name}`)
+    }
+  }
+}
+
+// Gate 5: Zod backend contract checks (prevent guessed fields like dirty?: boolean)
 const typesPath = path.join(srcDir, 'lib', 'types.ts')
 const typesText = fs.readFileSync(typesPath, 'utf8')
 if (/dirty\s*:\s*z\.boolean/.test(typesText)) {

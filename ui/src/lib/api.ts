@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import {
+  BranchDiffReportSchema,
   CheckReportSchema,
   DatasetMetaSchema,
   DatasetPayloadSchema,
@@ -14,6 +15,7 @@ import {
   SkillsReportSchema,
   TreeNodeSchema,
   WorkspaceManifestSchema,
+  type CompileMode,
 } from './types'
 
 export class ApiError extends Error {
@@ -89,11 +91,17 @@ export const api = {
     req(cfg, `/api/v1/projects/${encodeURIComponent(project)}/check`, CheckReportSchema),
   locks: (cfg: ApiConfig, project: string) =>
     req(cfg, `/api/v1/projects/${encodeURIComponent(project)}/locks`, LocksResponseSchema),
-  build: (cfg: ApiConfig, project: string, branch: string, out: string) =>
+  build: (cfg: ApiConfig, project: string, branch: string, out: string, mode: CompileMode = 'layered') =>
     req(cfg, `/api/v1/projects/${encodeURIComponent(project)}/build`, z.record(z.string(), z.unknown()), {
       method: 'POST',
-      body: JSON.stringify({ branch, out }),
+      body: JSON.stringify({ branch, out, mode }),
     }),
+  diff: (cfg: ApiConfig, project: string, from: string, to: string) =>
+    req(
+      cfg,
+      `/api/v1/projects/${encodeURIComponent(project)}/diff?${new URLSearchParams({ from, to })}`,
+      BranchDiffReportSchema,
+    ),
   exportPrompt: (
     cfg: ApiConfig,
     project: string,

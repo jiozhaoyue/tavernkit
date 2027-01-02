@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "tavernkit Workbench Shell",
+  "version": "0.1.0",
+  "description": "Thin MV3 side-panel wrapper loading the unified tavernkit ui/dist workbench via HostBridge.",
+  "permissions": ["sidePanel", "storage"],
+  "action": {
+    "default_title": "Open tavernkit Workbench"
+  },
+  "side_panel": {
+    "default_path": "panel.html"
+  }
+}

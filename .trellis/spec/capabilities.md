@@ -15,7 +15,7 @@
 | `TK-CORE-004` | 列表合并算子（`$replace / $remove / $append`）与 `null / $disable` 删除语义 | `verified` | `crates/tavernkit-core/src/merge.rs` | 已实装 `$replace/$remove/$append` 与 `null/$disable` 删除语义并通过单测 |
 | `TK-CORE-005` | `stages/` 与 `branches/` 独立实体目录自动发现 | `verified` | `crates/tavernkit-core/src/merge.rs:159-163` | 已实装并通过 `test_discover_entity_dirs_includes_stages_and_branches` |
 | `TK-CORE-006` | `BranchConfig` 分支时间字段（`fork_at / merge_at / timeline_stage / sync_anchors`） | `verified` | `crates/tavernkit-core/src/model.rs:58-77` | 结构体与图谱边发射已补齐 |
-| `TK-CORE-007` | 通用属性卡 + 常数公理静态冲突校验器 | `planned` | 见 [composition-axioms.md](../../docs/zh/architecture/composition-axioms.md) | 待立项实现，校验资源槽位互斥、几何可达、支撑守恒与优先级 |
+| `TK-CORE-007` | 通用属性卡 + 常数公理静态冲突校验器 | `implemented` | `crates/tavernkit-core/src/check.rs` (`check_composition_axioms`) | 已接入 `check_project()`，校验 5 条常数公理（槽位互斥、可达前提、支撑守恒、优先级 0..=100、≥3 角色站位）；待补专项单测 |
 | `TK-CORE-008` | ST 官方世界书递归字段透传、双模式编译与递归健康检查（`TAV-22`） | `verified` | `crates/tavernkit-core/src/{model,build,check}.rs` | `excludeRecursion`/`preventRecursion`/`delayUntilRecursion`/`ignoreBudget` 原样透传；支持 `layered`/`merged` 模式；`check` 自动诊断死条目、孤岛延迟、环、扇出爆炸与深链 |
 
 ## 二、人类双向 I/O（`TK-IO-*`）
@@ -35,8 +35,8 @@
 |---|---|---|---|---|
 | `TK-GRAPH-001` | 单项目基础图谱 `graph.json`（`extends` / `includes` / 角色名 `references`） | `verified` | `tavernkit graph`、`graph.rs` | 当前仅覆盖三类基础边 |
 | `TK-GRAPH-002` | 时间轴排序边、`fork_at / merge_at`、`syncs_with` 边 | `verified` | `crates/tavernkit-core/src/graph.rs` | 已随 `TK-CORE-006` 落地并在 `build_graph()` 中发射 |
-| `TK-GRAPH-003` | 工作区全仓图谱（`--scope workspace`，L1 生态 + L2 逻辑单元/分面/防火墙/Git 边界） | `planned` | 见 [relation-graph.md](../../docs/zh/architecture/relation-graph.md) | 取代人工猜目录归属 |
-| `TK-GRAPH-004` | 孤儿分面与 `link.yaml ↔ workspace.yaml` 一致性门禁 | `planned` | 拟纳入 `tavernkit check` | 消除四分面路径双真源漂移 |
+| `TK-GRAPH-003` | 工作区全仓图谱（`--scope workspace`，L1 生态 + L2 逻辑单元/分面/防火墙/Git 边界） | `implemented` | `crates/tavernkit-core/src/workspace_graph.rs` (`build_workspace_graph`) | 核心图谱构建与单测已落盘；待接入 CLI `--scope workspace` 与 API 端点 |
+| `TK-GRAPH-004` | 孤儿分面与 `link.yaml ↔ workspace.yaml` 一致性门禁 | `implemented` | `crates/tavernkit-core/src/workspace_graph.rs` (`check_workspace_links`) | 核心门禁与单测（隔离/错配/孤儿）已落盘；待接入 CLI `check --workspace` |
 
 ## 四、存储、API 与运维（`TK-STORE-*` / `TK-API-*`）
 

@@ -8,6 +8,7 @@ import {
   FolderGit2,
   FolderTree,
   GitBranch,
+  GitCompareArrows,
   Layers,
   Play,
   Send,
@@ -15,12 +16,19 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { api } from '@/lib/api'
-import { isGitWorkspaceDirty, totalGitDirtyCount } from '@/lib/types'
+import { isGitWorkspaceDirty, totalGitDirtyCount, type CompileMode } from '@/lib/types'
 import { useApiCfg, useT, useWorkbenchStore } from '@/stores/workbench-store'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Textarea } from '@/components/ui/textarea'
 import { Main } from '@/components/layout/main'
@@ -38,6 +46,8 @@ function OverviewPage() {
   const setActiveProject = useWorkbenchStore((s) => s.setActiveProject)
   const setActiveBranch = useWorkbenchStore((s) => s.setActiveBranch)
   const [noteText, setNoteText] = useState('')
+  const [buildMode, setBuildMode] = useState<CompileMode>('layered')
+  const [diffFrom, setDiffFrom] = useState('')
 
   const healthQ = useQuery({ queryKey: ['health', cfg.baseUrl, cfg.token], queryFn: () => api.health(cfg) })
   const projectsQ = useQuery({ queryKey: ['projects', cfg.baseUrl, cfg.token], queryFn: () => api.projects(cfg) })
@@ -58,8 +68,21 @@ function OverviewPage() {
     enabled: Boolean(activeProject),
   })
 
+  const activeProjObj = (projectsQ.data?.projects ?? []).find((p) => p.id === activeProject)
+  const branchOptions = activeProjObj?.branches ?? []
+  const fallbackFrom = branchOptions.find((b) => b !== activeBranch) ?? ''
+  const resolvedDiffFrom =
+    diffFrom && branchOptions.includes(diffFrom) && diffFrom !== activeBranch ? diffFrom : fallbackFrom
+
+  const diffQ = useQuery({
+    queryKey: ['diff', cfg.baseUrl, cfg.token, activeProject, resolvedDiffFrom, activeBranch],
+    queryFn: () => api.diff(cfg, activeProject, resolvedDiffFrom, activeBranch),
+    enabled: Boolean(activeProject && resolvedDiffFrom && activeBranch && resolvedDiffFrom !== activeBranch),
+  })
+
   const buildMut = useMutation({
-    mutationFn: () => api.build(cfg, activeProject, activeBranch, `.runtime/ui-builds/${activeProject}/${activeBranch}`),
+    mutationFn: () =>
+      api.build(cfg, activeProject, activeBranch, `.runtime/ui-builds/${activeProject}/${activeBranch}`, buildMode),
     onSuccess: (res) => {
       toast.success(t('overview.buildDone', { dir: String(res.out_dir ?? 'dist') }))
     },
@@ -110,6 +133,19 @@ function OverviewPage() {
             <CheckCircle2 className='size-4' />
             {t('overview.checkBtn')}
           </Button>
+          <Select value={buildMode} onValueChange={(v) => setBuildMode(v as CompileMode)}>
+            <SelectTrigger size='sm' className='w-36 text-[13px]' aria-label={t('overview.buildMode')}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value='layered' className='text-[13px]'>
+                {t('overview.buildLayered')}
+              </SelectItem>
+              <SelectItem value='merged' className='text-[13px]'>
+                {t('overview.buildMerged')}
+              </SelectItem>
+            </SelectContent>
+          </Select>
           <Button
             size='sm'
             disabled={!activeProject || buildMut.isPending || readOnly}
@@ -244,7 +280,7 @@ function OverviewPage() {
                     <span className='truncate text-sm font-semibold'>{p.id}</span>
                     <div className='flex shrink-0 items-center gap-1'>
                       {p.rating === 'nsfw' && (
-                        <Badge variant='outline' className='border-warn/50 px-1.5 py-0 text-[10px] text-warn'>
+                        <Badge variant='outline' className='border-warn/50 px-1.5 py-0 text-[13px] text-warn'>
                           NSFW
                         </Badge>
                       )}
@@ -272,7 +308,7 @@ function OverviewPage() {
                       </>
                     )}
                     {p.git && (
-                      <Badge variant='secondary' className='px-1.5 py-0 text-[10px]'>
+                      <Badge variant='secondary' className='px-1.5 py-0 text-[13px]'>
                         Git
                       </Badge>
                     )}
@@ -326,11 +362,104 @@ function OverviewPage() {
               </Button>
             </form>
             {readOnly && (
-              <p className='text-xs text-muted-foreground'>{t('files.readOnlyNotice')}</p>
+              <p className='text-[13px] text-muted-foreground'>{t('files.readOnlyNotice')}</p>
             )}
           </CardContent>
         </Card>
       </div>
+
+      {/* Live branch diff summary wired to GET /api/v1/projects/{project}/diff */}
+      <Card className='min-w-0'>
+        <CardHeader className='flex flex-row flex-wrap items-center justify-between gap-2 pb-3'>
+          <div className='flex items-center gap-2'>
+            <GitCompareArrows className='size-4 text-info' />
+            <CardTitle className='text-base'>{t('overview.diffTitle')}</CardTitle>
+          </div>
+          {branchOptions.length > 1 && (
+            <div className='flex flex-wrap items-center gap-2 text-[13px]'>
+              <Select value={resolvedDiffFrom} onValueChange={setDiffFrom}>
+                <SelectTrigger size='sm' className='w-40 text-[13px]' aria-label={t('overview.diffFrom')}>
+                  <SelectValue placeholder={t('overview.diffFrom')} />
+                </SelectTrigger>
+                <SelectContent>
+                  {branchOptions
+                    .filter((b) => b !== activeBranch)
+                    .map((b) => (
+                      <SelectItem key={b} value={b} className='text-[13px]'>
+                        {b}
+                      </SelectItem>
+                    ))}
+                </SelectContent>
+              </Select>
+              <span className='text-muted-foreground'>→</span>
+              <Badge variant='secondary'>{activeBranch}</Badge>
+            </div>
+          )}
+        </CardHeader>
+        <CardContent className='text-[13px]'>
+          {branchOptions.length < 2 ? (
+            <p className='text-muted-foreground'>{t('overview.diffNeedTwoBranches')}</p>
+          ) : diffQ.isLoading ? (
+            <Skeleton className='h-14 w-full' />
+          ) : diffQ.isError ? (
+            <p className='text-destructive'>
+              {diffQ.error instanceof Error ? diffQ.error.message : t('errors.network')}
+            </p>
+          ) : diffQ.data ? (
+            <div className='space-y-3'>
+              <div className='flex flex-wrap items-center gap-2 tabular-nums'>
+                <Badge variant='outline' className='border-ok/50 text-ok'>
+                  {t('overview.diffAdded')} +{diffQ.data.added_count}
+                </Badge>
+                <Badge variant='outline' className='border-destructive/50 text-destructive'>
+                  {t('overview.diffRemoved')} -{diffQ.data.removed_count}
+                </Badge>
+                <Badge variant='outline' className='border-warn/50 text-warn'>
+                  {t('overview.diffChanged')} ~{diffQ.data.changed_count}
+                </Badge>
+              </div>
+              {diffQ.data.added_count === 0 &&
+              diffQ.data.removed_count === 0 &&
+              diffQ.data.changed_count === 0 ? (
+                <p className='text-muted-foreground'>{t('overview.diffEmpty')}</p>
+              ) : (
+                <div className='grid gap-2 sm:grid-cols-2 lg:grid-cols-3'>
+                  {[
+                    ...diffQ.data.added.slice(0, 6).map((item) => ({ kind: 'add' as const, item })),
+                    ...diffQ.data.changed.slice(0, 6).map((item) => ({ kind: 'chg' as const, item })),
+                    ...diffQ.data.removed.slice(0, 6).map((item) => ({ kind: 'rem' as const, item })),
+                  ]
+                    .slice(0, 9)
+                    .map(({ kind, item }) => (
+                      <div
+                        key={`${kind}:${item.key}`}
+                        className='flex min-w-0 items-center justify-between gap-2 rounded-md border border-border px-2.5 py-1.5'
+                      >
+                        <span className='min-w-0 truncate font-medium'>{item.display_name}</span>
+                        <Badge
+                          variant='outline'
+                          className={
+                            kind === 'add'
+                              ? 'shrink-0 border-ok/50 text-ok'
+                              : kind === 'rem'
+                                ? 'shrink-0 border-destructive/50 text-destructive'
+                                : 'shrink-0 border-warn/50 text-warn'
+                          }
+                        >
+                          {kind === 'add'
+                            ? t('overview.diffAdded')
+                            : kind === 'rem'
+                              ? t('overview.diffRemoved')
+                              : t('overview.diffChanged')}
+                        </Badge>
+                      </div>
+                    ))}
+                </div>
+              )}
+            </div>
+          ) : null}
+        </CardContent>
+      </Card>
     </Main>
   )
 }
