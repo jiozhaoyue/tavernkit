@@ -1,0 +1,563 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/dag-workbench/dataset.schema.json",
+  "title": "DAG Workbench Dataset",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "id",
+    "title",
+    "version",
+    "timeSpan",
+    "sampleSize",
+    "samplingBias",
+    "rootPolicy",
+    "taxonomy",
+    "metricsRegistry",
+    "trees",
+    "nodes",
+    "edges",
+    "createdAt",
+    "updatedAt"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "type": "string",
+      "minLength": 1
+    },
+    "id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "title": {
+      "$ref": "#/$defs/i18nText"
+    },
+    "description": {
+      "$ref": "#/$defs/i18nText"
+    },
+    "version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "timeSpan": {
+      "type": "object",
+      "required": [
+        "start",
+        "end"
+      ],
+      "properties": {
+        "start": {
+          "type": "string",
+          "minLength": 4
+        },
+        "end": {
+          "type": "string",
+          "minLength": 4
+        }
+      }
+    },
+    "sampleSize": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "samplingBias": {
+      "type": "object",
+      "required": [
+        "level",
+        "note"
+      ],
+      "properties": {
+        "level": {
+          "enum": [
+            "low",
+            "medium",
+            "high"
+          ]
+        },
+        "unbackfilledSources": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "note": {
+          "$ref": "#/$defs/i18nText"
+        }
+      }
+    },
+    "rootPolicy": {
+      "$ref": "#/$defs/i18nText"
+    },
+    "createdAt": {
+      "type": "string"
+    },
+    "updatedAt": {
+      "type": "string"
+    },
+    "taxonomy": {
+      "type": "object",
+      "required": [
+        "nodeKinds",
+        "edgeTypes"
+      ],
+      "properties": {
+        "nodeKinds": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "label",
+              "color"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "label": {
+                "$ref": "#/$defs/i18nText"
+              },
+              "color": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "edgeTypes": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "label",
+              "color",
+              "crossTreeAllowed"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "label": {
+                "$ref": "#/$defs/i18nText"
+              },
+              "color": {
+                "type": "string"
+              },
+              "dashed": {
+                "type": "boolean"
+              },
+              "crossTreeAllowed": {
+                "type": "boolean"
+              }
+            }
+          }
+        }
+      }
+    },
+    "metricsRegistry": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "label",
+          "weight",
+          "enabled",
+          "max"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "$ref": "#/$defs/i18nText"
+          },
+          "weight": {
+            "type": "number",
+            "minimum": 0
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "max": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "unit": {
+            "type": "string"
+          },
+          "description": {
+            "$ref": "#/$defs/i18nText"
+          }
+        }
+      }
+    },
+    "trees": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "label",
+          "rootNodeId",
+          "scopeDefinition",
+          "color"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "$ref": "#/$defs/i18nText"
+          },
+          "rootNodeId": {
+            "type": "string"
+          },
+          "scopeDefinition": {
+            "$ref": "#/$defs/i18nText"
+          },
+          "exclusionRules": {
+            "$ref": "#/$defs/i18nText"
+          },
+          "color": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "nodes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "treeId",
+          "kind",
+          "tier",
+          "title",
+          "status",
+          "summary",
+          "provenance",
+          "assets",
+          "metrics",
+          "visibility",
+          "timelineStart"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "treeId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "kind": {
+            "type": "string",
+            "minLength": 1
+          },
+          "tier": {
+            "enum": [
+              "origin_stub",
+              "foundation",
+              "core",
+              "ecosystem",
+              "derivative"
+            ]
+          },
+          "title": {
+            "$ref": "#/$defs/i18nText"
+          },
+          "aliases": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "status": {
+            "enum": [
+              "active",
+              "maintenance",
+              "archived",
+              "missing",
+              "stub"
+            ]
+          },
+          "summary": {
+            "$ref": "#/$defs/i18nText"
+          },
+          "timelineStart": {
+            "type": "string",
+            "minLength": 4
+          },
+          "timelineEnd": {
+            "type": "string"
+          },
+          "provenance": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/provenanceItem"
+            }
+          },
+          "assets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/assetItem"
+            }
+          },
+          "metrics": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "number"
+            }
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "notes": {
+            "type": "string"
+          },
+          "visibility": {
+            "enum": [
+              "public",
+              "private",
+              "draft"
+            ]
+          },
+          "timeBucket": {
+            "type": "string",
+            "minLength": 4
+          },
+          "milestones": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "timeBucket",
+                "date",
+                "label"
+              ],
+              "properties": {
+                "timeBucket": {
+                  "type": "string",
+                  "minLength": 4
+                },
+                "date": {
+                  "type": "string",
+                  "minLength": 4
+                },
+                "version": {
+                  "type": "string"
+                },
+                "label": {
+                  "$ref": "#/$defs/i18nText"
+                },
+                "provenanceRef": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "edges": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "source",
+          "target",
+          "type",
+          "provenance",
+          "confidence"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "source": {
+            "type": "string",
+            "minLength": 1
+          },
+          "target": {
+            "type": "string",
+            "minLength": 1
+          },
+          "type": {
+            "enum": [
+              "evolves_from",
+              "depends_on",
+              "merges_with",
+              "conflicts_with",
+              "replaces",
+              "derived_from",
+              "cites"
+            ]
+          },
+          "label": {
+            "$ref": "#/$defs/i18nText"
+          },
+          "provenance": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/provenanceItem"
+            }
+          },
+          "confidence": {
+            "enum": [
+              "local_measured",
+              "primary_verified",
+              "insufficient_sample"
+            ]
+          }
+        }
+      }
+    },
+    "timeAxis": {
+      "type": "object",
+      "required": [
+        "granularity",
+        "buckets"
+      ],
+      "properties": {
+        "granularity": {
+          "enum": [
+            "month",
+            "quarter",
+            "half_year",
+            "year"
+          ]
+        },
+        "buckets": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "label",
+              "start",
+              "end"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "label": {
+                "$ref": "#/$defs/i18nText"
+              },
+              "start": {
+                "type": "string",
+                "minLength": 4
+              },
+              "end": {
+                "type": "string",
+                "minLength": 4
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "i18nText": {
+      "type": "object",
+      "required": [
+        "zh",
+        "en"
+      ],
+      "properties": {
+        "zh": {
+          "type": "string"
+        },
+        "en": {
+          "type": "string"
+        }
+      }
+    },
+    "provenanceItem": {
+      "type": "object",
+      "required": [
+        "sourceType",
+        "ref",
+        "confidence"
+      ],
+      "properties": {
+        "sourceType": {
+          "enum": [
+            "forum_thread",
+            "github_repo",
+            "codeberg_repo",
+            "card_audit",
+            "official_doc",
+            "manual_note"
+          ]
+        },
+        "ref": {
+          "type": "string"
+        },
+        "excerpt": {
+          "type": "string"
+        },
+        "observedAt": {
+          "type": "string"
+        },
+        "confidence": {
+          "enum": [
+            "local_measured",
+            "primary_verified",
+            "insufficient_sample"
+          ]
+        }
+      }
+    },
+    "assetItem": {
+      "type": "object",
+      "required": [
+        "kind",
+        "label",
+        "ref"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "repo",
+            "thread",
+            "preset",
+            "regex",
+            "worldbook",
+            "db_template",
+            "css",
+            "media",
+            "doc"
+          ]
+        },
+        "label": {
+          "type": "string"
+        },
+        "ref": {
+          "type": "string"
+        },
+        "compatibility": {
+          "type": "string"
+        },
+        "pitfalls": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}
