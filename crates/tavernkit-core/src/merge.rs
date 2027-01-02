@@ -46,6 +46,16 @@ pub fn load_project_config(project_dir: &Path) -> Result<ProjectConfig, CoreErro
 }
 
 pub fn load_branch_config(project_dir: &Path, branch: &str) -> Result<BranchConfig, CoreError> {
+    if branch.is_empty()
+        || branch.contains('/')
+        || branch.contains('\\')
+        || branch.contains("..")
+        || branch.contains('\0')
+    {
+        return Err(CoreError::InvalidProject(format!(
+            "Invalid branch identifier: {branch}"
+        )));
+    }
     let p = project_dir.join("branches").join(format!("{branch}.yaml"));
     if !p.exists() {
         return Err(CoreError::BranchNotFound(branch.to_string()));

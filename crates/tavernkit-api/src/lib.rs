@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use subtle::ConstantTimeEq;
 use tavernkit_core::{
-    apply_live_book, build_branch, build_graph, check_project, export_live_book,
+    apply_live_book, build_graph, check_project, export_live_book,
     export_system_prompt, load_lock_ledger, merge::list_branches, resolve_branch_entities,
     sync_quick_notes, verify_locks, LayerFilter, PromptExportOptions,
 };
@@ -109,6 +109,18 @@ pub struct BranchQuery {
     pub branch: String,
 }
 
+#[derive(Deserialize)]
+pub struct DiffQuery {
+    #[serde(default = "default_canon_from")]
+    pub from: String,
+    #[serde(default = "default_main")]
+    pub to: String,
+}
+
+fn default_canon_from() -> String {
+    "canon_manga".into()
+}
+
 fn default_main() -> String {
     "main".into()
 }
@@ -129,6 +141,8 @@ pub struct BuildBody {
     pub branch: String,
     #[serde(default = "default_dist")]
     pub out: String,
+    #[serde(default)]
+    pub mode: Option<tavernkit_core::CompileMode>,
 }
 
 #[derive(Deserialize)]
@@ -475,6 +489,7 @@ pub fn build_router(state: Arc<ApiState>) -> Router {
         .route("/api/v1/projects/{project}/check", get(get_check))
         .route("/api/v1/projects/{project}/locks", get(get_locks))
         .route("/api/v1/projects/{project}/build", post(post_build))
+        .route("/api/v1/projects/{project}/diff", get(get_diff))
         .route(
             "/api/v1/projects/{project}/export-prompt",
             post(post_export_prompt),
@@ -598,6 +613,7 @@ async fn openapi() -> impl IntoResponse {
             "/api/v1/projects/{project}/check": { "get": { "summary": "Run mechanical check gates" } },
             "/api/v1/projects/{project}/locks": { "get": { "summary": "Read lock ledger and current violations" } },
             "/api/v1/projects/{project}/build": { "post": { "summary": "Compile branch worldbook artifacts inside workspace" } },
+            "/api/v1/projects/{project}/diff": { "get": { "summary": "Compare resolved entities between two branches" } },
             "/api/v1/projects/{project}/export-prompt": { "post": { "summary": "Export layer-filtered System Instruction Markdown + manifest.json" } },
             "/api/v1/projects/{project}/graph": { "get": { "summary": "Compute non-hardcoded graph JSON" } },
             "/api/v1/projects/{project}/live-book": {
@@ -780,15 +796,32 @@ async fn post_build(
         Err(e) => return store_err_response(e),
     };
     let root_canon = fs::canonicalize(&st.workspace_root).unwrap_or_else(|_| st.workspace_root.clone());
-    match build_branch(&pdir, &body.branch, &out_dir) {
+    let mode = body.mode.unwrap_or(tavernkit_core::CompileMode::Layered);
+    match tavernkit_core::build_branch_with_mode(&pdir, &body.branch, &out_dir, mode) {
         Ok(res) => (
             StatusCode::OK,
             Json(json!({
                 "manifest": res.manifest,
+                "mode": mode,
                 "out_dir": res.out_dir.strip_prefix(&root_canon).unwrap_or(&res.out_dir).to_string_lossy().replace('\\', "/"),
             })),
         )
             .into_response(),
+        Err(e) => err_resp(StatusCode::BAD_REQUEST, "bad_request", e.to_string()),
+    }
+}
+
+async fn get_diff(
+    State(st): State<Arc<ApiState>>,
+    AxumPath(project): AxumPath<String>,
+    Query(q): Query<DiffQuery>,
+) -> impl IntoResponse {
+    let pdir = match resolve_proj(&st.workspace_root, &project) {
+        Ok(p) => p,
+        Err(e) => return store_err_response(e),
+    };
+    match tavernkit_core::diff_branches(&pdir, &q.from, &q.to) {
+        Ok(rep) => (StatusCode::OK, Json(json!(rep))).into_response(),
         Err(e) => err_resp(StatusCode::BAD_REQUEST, "bad_request", e.to_string()),
     }
 }

@@ -1,5 +1,4 @@
 use clap::{Parser, Subcommand};
-use std::collections::BTreeMap;
 use std::fs;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -7,10 +6,10 @@ use std::process::Command;
 use std::sync::Arc;
 use tavernkit_api::{build_router, ApiState};
 use tavernkit_core::{
-    apply_live_book, build_branch, build_graph, check_project, consume_unlock_requests,
+    apply_live_book, build_graph, check_project, consume_unlock_requests,
     emit_editor_workspace, export_live_book, export_system_prompt, lock_target,
-    merge::yaml_to_clean_string, resolve_branch_entities, sync_quick_notes, triage_notes,
-    unlock_target, verify_locks, LayerFilter, LockKind, PromptExportOptions,
+    sync_quick_notes, triage_notes, unlock_target, verify_locks, LayerFilter, LockKind,
+    PromptExportOptions,
 };
 use tavernkit_store::{
     archive_one_way, git_workspace_status, list_workspace_manifest, run_skills, IndexStore,
@@ -43,6 +42,8 @@ enum Cmd {
         branch: String,
         #[arg(long, default_value = "dist")]
         out: PathBuf,
+        #[arg(long, default_value = "layered")]
+        mode: String,
     },
     /// Export layer-filtered System Instruction Markdown (e.g. for Google AI Studio) + manifest.json
     ExportPrompt {
@@ -298,8 +299,27 @@ enum SkillsAction {
 #[derive(Subcommand)]
 enum ToolchainAction {
     Status,
-    Update { name: String },
+    Update {
+        name: String,
+    },
+    /// Run a managed optional toolchain (e.g. `liya-worldbook -- selftest`)
+    Run {
+        name: String,
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
 }
+
+const KNOWN_TOOLCHAINS: &[(&str, &str)] = &[
+    (
+        "stagedog",
+        "https://github.com/StageDog/tavern_helper_template.git",
+    ),
+    (
+        "liya-worldbook",
+        "https://github.com/feverZHONG/liya-sillytavern-worldbook.git",
+    ),
+];
 
 fn toolchain_cache_dir(name: &str) -> PathBuf {
     let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
@@ -375,54 +395,8 @@ fn compute_branch_diff(
     from: &str,
     to: &str,
 ) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
-    let (_, _, from_docs) = resolve_branch_entities(project, from)?;
-    let (_, _, to_docs) = resolve_branch_entities(project, to)?;
-
-    let from_map: BTreeMap<String, (&tavernkit_core::EntityDoc, String)> = from_docs
-        .iter()
-        .map(|d| (format!("{}/{}", d.domain, d.id), (d, yaml_to_clean_string(&d.data))))
-        .collect();
-    let to_map: BTreeMap<String, (&tavernkit_core::EntityDoc, String)> = to_docs
-        .iter()
-        .map(|d| (format!("{}/{}", d.domain, d.id), (d, yaml_to_clean_string(&d.data))))
-        .collect();
-
-    let mut added = Vec::new();
-    let mut removed = Vec::new();
-    let mut changed = Vec::new();
-
-    for (k, (doc, _)) in &to_map {
-        if !from_map.contains_key(k) {
-            added.push(serde_json::json!({ "key": k, "display_name": doc.display_name }));
-        }
-    }
-    for (k, (doc, _)) in &from_map {
-        if !to_map.contains_key(k) {
-            removed.push(serde_json::json!({ "key": k, "display_name": doc.display_name }));
-        }
-    }
-    for (k, (to_doc, to_yaml)) in &to_map {
-        if let Some((_, from_yaml)) = from_map.get(k) {
-            if from_yaml != to_yaml {
-                changed.push(serde_json::json!({
-                    "key": k,
-                    "display_name": to_doc.display_name,
-                    "sources": to_doc.sources.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
-                }));
-            }
-        }
-    }
-
-    Ok(serde_json::json!({
-        "from": from,
-        "to": to,
-        "added_count": added.len(),
-        "removed_count": removed.len(),
-        "changed_count": changed.len(),
-        "added": added,
-        "removed": removed,
-        "changed": changed,
-    }))
+    let rep = tavernkit_core::diff_branches(project, from, to)?;
+    Ok(serde_json::to_value(rep)?)
 }
 
 #[tokio::main]
@@ -454,13 +428,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             project,
             branch,
             out,
+            mode,
         } => {
             let project = resolve_project_arg(&project);
-            let res = build_branch(&project, &branch, &out)?;
+            let cmode = match mode.to_ascii_lowercase().as_str() {
+                "merged" => tavernkit_core::CompileMode::Merged,
+                _ => tavernkit_core::CompileMode::Layered,
+            };
+            let res = tavernkit_core::build_branch_with_mode(&project, &branch, &out, cmode)?;
             println!(
-                "[tavernkit build] project={} branch={} entities={} out={}",
+                "[tavernkit build] project={} branch={} mode={} entities={} out={}",
                 res.manifest.project,
                 res.manifest.branch,
+                mode,
                 res.manifest.entity_count,
                 res.out_dir.display()
             );
@@ -660,46 +640,59 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         Cmd::Toolchain { action } => match action {
             ToolchainAction::Status => {
-                let sd = toolchain_cache_dir("stagedog");
-                println!(
-                    "stagedog: {}",
-                    if sd.exists() {
-                        sd.display().to_string()
-                    } else {
-                        "not installed (on-demand)".into()
-                    }
-                );
+                for (name, _) in KNOWN_TOOLCHAINS {
+                    let dir = toolchain_cache_dir(name);
+                    println!(
+                        "{name}: {}",
+                        if dir.exists() {
+                            dir.display().to_string()
+                        } else {
+                            "not installed (on-demand)".into()
+                        }
+                    );
+                }
             }
             ToolchainAction::Update { name } => {
-                if name != "stagedog" {
+                let Some((_, repo_url)) = KNOWN_TOOLCHAINS.iter().find(|(n, _)| *n == name) else {
                     return Err(format!("Unsupported toolchain: {name}").into());
-                }
-                let dir = toolchain_cache_dir("stagedog");
+                };
+                let dir = toolchain_cache_dir(&name);
                 if dir.exists() {
                     let st = Command::new("git")
                         .args(["-C", &dir.to_string_lossy(), "pull", "--ff-only"])
                         .status()?;
                     if !st.success() {
-                        return Err("git pull failed for stagedog toolchain".into());
+                        return Err(format!("git pull failed for {name} toolchain").into());
                     }
                 } else {
                     if let Some(p) = dir.parent() {
                         fs::create_dir_all(p)?;
                     }
                     let st = Command::new("git")
-                        .args([
-                            "clone",
-                            "--depth",
-                            "1",
-                            "https://github.com/StageDog/tavern_helper_template.git",
-                            &dir.to_string_lossy(),
-                        ])
+                        .args(["clone", "--depth", "1", repo_url, &dir.to_string_lossy()])
                         .status()?;
                     if !st.success() {
-                        return Err("git clone failed for stagedog toolchain".into());
+                        return Err(format!("git clone failed for {name} toolchain").into());
                     }
                 }
-                println!("[tavernkit toolchain] stagedog ready at {}", dir.display());
+                println!("[tavernkit toolchain] {name} ready at {}", dir.display());
+            }
+            ToolchainAction::Run { name, args } => {
+                if name != "liya-worldbook" {
+                    return Err(format!("Unsupported runnable toolchain: {name}").into());
+                }
+                let dir = toolchain_cache_dir("liya-worldbook");
+                let script = dir.join("scripts").join("worldbook_tools.py");
+                if !script.is_file() {
+                    return Err(
+                        "liya-worldbook is not installed; run `tavernkit toolchain update liya-worldbook` first"
+                            .into(),
+                    );
+                }
+                let st = Command::new("python3").arg(&script).args(&args).status()?;
+                if !st.success() {
+                    return Err(format!("liya-worldbook exited with status {st}").into());
+                }
             }
         },
         Cmd::Lock {

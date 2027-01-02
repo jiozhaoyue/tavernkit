@@ -1,5 +1,6 @@
 pub mod build;
 pub mod check;
+pub mod diff;
 pub mod graph;
 pub mod live_book;
 pub mod locks;
@@ -10,15 +11,18 @@ pub mod model;
 pub mod prompt_export;
 pub mod quick_notes;
 
-pub use build::{build_branch, BuildOutput};
-pub use check::{check_project, CheckIssue, CheckReport, Severity};
+pub use build::{
+    build_branch, build_branch_with_mode, compile_branch_entries, BuildOutput, CompileMode,
+};
+pub use check::{check_project, check_recursion_health, CheckIssue, CheckReport, Severity};
+pub use diff::{diff_branches, BranchDiffItem, BranchDiffReport};
 pub use graph::{build_graph, GraphData};
 pub use live_book::{apply_live_book, export_live_book, LiveBookApplyResult};
 pub use merge::{
     load_yaml_file, merge_values, resolve_branch_entities, resolve_branch_entities_with_filter,
     LayerFilter,
 };
-pub use model::{BranchConfig, EntityDoc, ProjectConfig, WorldInfoBook};
+pub use model::{BranchConfig, EntityDoc, ProjectConfig, WorldInfoBook, WorldInfoEntry};
 pub use prompt_export::{
     estimate_tokens, export_system_prompt, PromptExportManifest, PromptExportOptions,
     PromptExportOutput,

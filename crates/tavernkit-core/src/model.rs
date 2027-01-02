@@ -67,6 +67,18 @@ pub struct BranchConfig {
     pub exclude_entities: Vec<String>,
     #[serde(default)]
     pub external_roots: BTreeMap<String, String>,
+    #[serde(default)]
+    pub fork_at: Option<String>,
+    #[serde(default)]
+    pub merge_at: Option<String>,
+    #[serde(default)]
+    pub timeline_stage: Option<String>,
+    #[serde(default)]
+    pub sync_anchors: Vec<String>,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -94,6 +106,48 @@ pub struct WorldInfoEntry {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub role: Option<usize>,
     pub disable: bool,
+    #[serde(rename = "excludeRecursion", default)]
+    pub exclude_recursion: bool,
+    #[serde(rename = "preventRecursion", default)]
+    pub prevent_recursion: bool,
+    #[serde(
+        rename = "delayUntilRecursion",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub delay_until_recursion: Option<usize>,
+    #[serde(rename = "ignoreBudget", default, skip_serializing_if = "is_false")]
+    pub ignore_budget: bool,
+    #[serde(
+        rename = "selectiveLogic",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub selective_logic: Option<usize>,
+    #[serde(rename = "scanDepth", default, skip_serializing_if = "Option::is_none")]
+    pub scan_depth: Option<usize>,
+    #[serde(
+        rename = "matchWholeWords",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub match_whole_words: Option<bool>,
+    #[serde(
+        rename = "caseSensitive",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub case_sensitive: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    #[serde(rename = "outletName", default, skip_serializing_if = "Option::is_none")]
+    pub outlet_name: Option<String>,
+    #[serde(
+        rename = "characterFilter",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub character_filter: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

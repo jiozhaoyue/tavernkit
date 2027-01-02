@@ -1,7 +1,9 @@
+use crate::build::{compile_branch_entries, CompileMode};
 use crate::merge::{discover_entity_dirs, list_branches, load_project_config, load_yaml_file, resolve_branch_entities, CoreError};
+use crate::model::WorldInfoEntry;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
@@ -127,7 +129,7 @@ pub fn check_project(project_dir: &Path) -> Result<CheckReport, CoreError> {
         }
     }
 
-    // 2. Branch resolution & SFW/NSFW leak check
+    // 2. Branch resolution, SFW/NSFW leak check, and recursion health diagnostics (TAV-22)
     for br in &branches {
         let is_nsfw_branch = br.contains("nsfw");
         match resolve_branch_entities(project_dir, br) {
@@ -146,6 +148,9 @@ pub fn check_project(project_dir: &Path) -> Result<CheckReport, CoreError> {
                             }
                         }
                     }
+                }
+                if let Ok((entries, _)) = compile_branch_entries(&docs, CompileMode::Layered) {
+                    issues.extend(check_recursion_health(br, &entries));
                 }
             }
             Err(e) => {
@@ -182,4 +187,336 @@ pub fn check_project(project_dir: &Path) -> Result<CheckReport, CoreError> {
         warnings,
         issues,
     })
+}
+
+const RECURSION_FANOUT_WARN_THRESHOLD: usize = 5;
+const RECURSION_DEPTH_WARN_THRESHOLD: usize = 4;
+
+fn entry_matches_content(source: &WorldInfoEntry, target: &WorldInfoEntry) -> bool {
+    target.key.iter().any(|k| {
+        let kw = k.trim();
+        kw.chars().count() >= 2 && source.content.contains(kw)
+    })
+}
+
+/// Official SillyTavern recursion health diagnostics:
+/// detects dead contradictions, unreachable delayed entries, cycles, fan-out explosions, and deep chains.
+pub fn check_recursion_health(
+    branch: &str,
+    entries: &BTreeMap<String, WorldInfoEntry>,
+) -> Vec<CheckIssue> {
+    let mut issues = Vec::new();
+    let list: Vec<&WorldInfoEntry> = entries.values().filter(|e| !e.disable).collect();
+
+    // 1. Dead-entry contradiction & ST 1.19.0 field traps
+    for e in &list {
+        if e.delay_until_recursion.is_some() && e.exclude_recursion {
+            issues.push(CheckIssue {
+                severity: Severity::Warning,
+                gate: "recursion_dead_entry".into(),
+                path: format!("branch:{branch} -> {}", e.comment),
+                message: "delayUntilRecursion and excludeRecursion=true conflict: entry skips primary scan and blocks recursive activation".into(),
+            });
+        }
+        if !e.keysecondary.is_empty() && !e.selective {
+            issues.push(CheckIssue {
+                severity: Severity::Warning,
+                gate: "secondary_keys_ignored".into(),
+                path: format!("branch:{branch} -> {}", e.comment),
+                message: "keysecondary is set while selective=false: SillyTavern ignores secondary keys completely".into(),
+            });
+        }
+        if let Some(logic) = e.selective_logic {
+            if logic > 3 {
+                issues.push(CheckIssue {
+                    severity: Severity::Warning,
+                    gate: "invalid_selective_logic".into(),
+                    path: format!("branch:{branch} -> {}", e.comment),
+                    message: format!(
+                        "selectiveLogic={logic} is outside official range 0..=3 (0=AND_ANY, 1=NOT_ALL, 2=NOT_ANY, 3=AND_ALL)"
+                    ),
+                });
+            }
+        }
+    }
+
+    // Build directed recursion graph: source -> targets it can wake
+    let mut adj: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    let mut in_deg: BTreeMap<usize, usize> = BTreeMap::new();
+    let mut by_uid: BTreeMap<usize, &WorldInfoEntry> = BTreeMap::new();
+    for e in &list {
+        by_uid.insert(e.uid, *e);
+        adj.entry(e.uid).or_default();
+        in_deg.entry(e.uid).or_default();
+    }
+
+    for src in &list {
+        if src.prevent_recursion {
+            continue;
+        }
+        for dst in &list {
+            if src.uid == dst.uid || dst.exclude_recursion {
+                continue;
+            }
+            if entry_matches_content(src, dst) {
+                adj.entry(src.uid).or_default().push(dst.uid);
+                *in_deg.entry(dst.uid).or_default() += 1;
+            }
+        }
+    }
+
+    // 2. Unreachable delayed entries
+    for e in &list {
+        if e.delay_until_recursion.is_some()
+            && !e.exclude_recursion
+            && !e.constant
+            && in_deg.get(&e.uid).copied().unwrap_or(0) == 0
+        {
+            issues.push(CheckIssue {
+                severity: Severity::Warning,
+                gate: "recursion_unreachable_delay".into(),
+                path: format!("branch:{branch} -> {}", e.comment),
+                message: "Entry uses delayUntilRecursion, but no active non-preventRecursion entry mentions its keywords".into(),
+            });
+        }
+    }
+
+    // 3. Fan-out explosion check
+    for e in &list {
+        let out = adj.get(&e.uid).map(|v| v.len()).unwrap_or(0);
+        if out >= RECURSION_FANOUT_WARN_THRESHOLD {
+            issues.push(CheckIssue {
+                severity: Severity::Warning,
+                gate: "recursion_fanout".into(),
+                path: format!("branch:{branch} -> {}", e.comment),
+                message: format!(
+                    "Entry can recursively trigger {out} other entries in one hop (threshold {RECURSION_FANOUT_WARN_THRESHOLD}); review broad keywords or set preventRecursion"
+                ),
+            });
+        }
+    }
+
+    // 4. Cycle detection (DFS coloring, report each back-edge once)
+    let mut color: BTreeMap<usize, u8> = BTreeMap::new(); // 0=white, 1=gray, 2=black
+    let mut reported_cycles: BTreeSet<(usize, usize)> = BTreeSet::new();
+
+    fn dfs_cycle(
+        u: usize,
+        adj: &BTreeMap<usize, Vec<usize>>,
+        color: &mut BTreeMap<usize, u8>,
+        reported: &mut BTreeSet<(usize, usize)>,
+        by_uid: &BTreeMap<usize, &WorldInfoEntry>,
+        branch: &str,
+        issues: &mut Vec<CheckIssue>,
+    ) {
+        color.insert(u, 1);
+        if let Some(nexts) = adj.get(&u) {
+            for &v in nexts {
+                match color.get(&v).copied().unwrap_or(0) {
+                    1 => {
+                        let key = if u < v { (u, v) } else { (v, u) };
+                        if reported.insert(key) {
+                            let ul = by_uid.get(&u).map(|e| e.comment.as_str()).unwrap_or("?");
+                            let vl = by_uid.get(&v).map(|e| e.comment.as_str()).unwrap_or("?");
+                            issues.push(CheckIssue {
+                                severity: Severity::Warning,
+                                gate: "recursion_cycle".into(),
+                                path: format!("branch:{branch} -> {ul} <-> {vl}"),
+                                message: format!(
+                                    "Recursive keyword cycle detected between '{ul}' and '{vl}'; consider preventRecursion/excludeRecursion or narrower keywords"
+                                ),
+                            });
+                        }
+                    }
+                    0 => dfs_cycle(v, adj, color, reported, by_uid, branch, issues),
+                    _ => {}
+                }
+            }
+        }
+        color.insert(u, 2);
+    }
+
+    for e in &list {
+        if color.get(&e.uid).copied().unwrap_or(0) == 0 {
+            dfs_cycle(
+                e.uid,
+                &adj,
+                &mut color,
+                &mut reported_cycles,
+                &by_uid,
+                branch,
+                &mut issues,
+            );
+        }
+    }
+
+    // 5. Chain depth warning (longest simple path bounded by threshold+1)
+    let mut best_depth = 0usize;
+    let mut deepest_start = None;
+    for e in &list {
+        let mut stack: Vec<(usize, usize, BTreeSet<usize>)> =
+            vec![(e.uid, 1, BTreeSet::from([e.uid]))];
+        while let Some((cur, depth, visited)) = stack.pop() {
+            if depth > best_depth {
+                best_depth = depth;
+                deepest_start = Some(e.uid);
+            }
+            if depth > RECURSION_DEPTH_WARN_THRESHOLD {
+                break;
+            }
+            if let Some(nexts) = adj.get(&cur) {
+                for &nxt in nexts {
+                    if !visited.contains(&nxt) {
+                        let mut nv = visited.clone();
+                        nv.insert(nxt);
+                        stack.push((nxt, depth + 1, nv));
+                    }
+                }
+            }
+        }
+        if best_depth > RECURSION_DEPTH_WARN_THRESHOLD {
+            break;
+        }
+    }
+    if best_depth >= RECURSION_DEPTH_WARN_THRESHOLD {
+        let start_label = deepest_start
+            .and_then(|id| by_uid.get(&id))
+            .map(|e| e.comment.as_str())
+            .unwrap_or("?");
+        issues.push(CheckIssue {
+            severity: Severity::Warning,
+            gate: "recursion_deep_chain".into(),
+            path: format!("branch:{branch} -> {start_label}"),
+            message: format!(
+                "Recursion chain reaches depth {best_depth} (threshold {RECURSION_DEPTH_WARN_THRESHOLD}); may exceed SillyTavern Max Recursion Steps or pull unintended lore"
+            ),
+        });
+    }
+
+    issues
+}
+
+#[cfg(test)]
+mod recursion_health_tests {
+    use super::*;
+
+    fn mk_entry(
+        uid: usize,
+        comment: &str,
+        key: Vec<&str>,
+        content: &str,
+        exclude: bool,
+        prevent: bool,
+        delay: Option<usize>,
+    ) -> WorldInfoEntry {
+        WorldInfoEntry {
+            uid,
+            key: key.into_iter().map(String::from).collect(),
+            keysecondary: Vec::new(),
+            comment: comment.into(),
+            content: content.into(),
+            constant: false,
+            selective: true,
+            order: 100 + uid,
+            position: 0,
+            depth: None,
+            role: None,
+            disable: false,
+            exclude_recursion: exclude,
+            prevent_recursion: prevent,
+            delay_until_recursion: delay,
+            ignore_budget: false,
+            selective_logic: None,
+            scan_depth: None,
+            match_whole_words: None,
+            case_sensitive: None,
+            group: None,
+            outlet_name: None,
+            character_filter: None,
+        }
+    }
+
+    #[test]
+    fn detects_dead_entry_cycle_fanout_and_deep_chain() {
+        let mut entries = BTreeMap::new();
+        entries.insert(
+            "0".into(),
+            mk_entry(0, "dead", vec!["死条"], "内容", true, false, Some(1)),
+        );
+        entries.insert(
+            "1".into(),
+            mk_entry(1, "orphan_delay", vec!["孤岛延迟"], "内容", false, false, Some(1)),
+        );
+        entries.insert(
+            "2".into(),
+            mk_entry(2, "cyc_a", vec!["节点甲"], "提到节点乙", false, false, None),
+        );
+        entries.insert(
+            "3".into(),
+            mk_entry(3, "cyc_b", vec!["节点乙"], "回到节点甲", false, false, None),
+        );
+        entries.insert(
+            "4".into(),
+            mk_entry(
+                4,
+                "hub",
+                vec!["总枢"],
+                "项目一 项目二 项目三 项目四 项目五",
+                false,
+                false,
+                None,
+            ),
+        );
+        for i in 0..5 {
+            let kw = match i {
+                0 => "项目一",
+                1 => "项目二",
+                2 => "项目三",
+                3 => "项目四",
+                _ => "项目五",
+            };
+            entries.insert(
+                (5 + i).to_string(),
+                mk_entry(5 + i, &format!("leaf_{i}"), vec![kw], "叶子", false, true, None),
+            );
+        }
+
+        let issues = check_recursion_health("main", &entries);
+        let gates: BTreeSet<&str> = issues.iter().map(|i| i.gate.as_str()).collect();
+        assert!(gates.contains("recursion_dead_entry"));
+        assert!(gates.contains("recursion_unreachable_delay"));
+        assert!(gates.contains("recursion_cycle"));
+        assert!(gates.contains("recursion_fanout"));
+    }
+
+    #[test]
+    fn detects_deep_chain_and_respects_prevent_recursion() {
+        let mut entries = BTreeMap::new();
+        entries.insert("0".into(), mk_entry(0, "c0", vec!["零层"], "包含一层", false, false, None));
+        entries.insert("1".into(), mk_entry(1, "c1", vec!["一层"], "包含二层", false, false, None));
+        entries.insert("2".into(), mk_entry(2, "c2", vec!["二层"], "包含三层", false, false, None));
+        entries.insert("3".into(), mk_entry(3, "c3", vec!["三层"], "终点", false, false, None));
+        let issues = check_recursion_health("main", &entries);
+        assert!(issues.iter().any(|i| i.gate == "recursion_deep_chain"));
+
+        // Cutting recursion at c1 clears deep chain warning
+        entries.get_mut("1").unwrap().prevent_recursion = true;
+        let clean = check_recursion_health("main", &entries);
+        assert!(clean.is_empty());
+    }
+
+    #[test]
+    fn detects_st119_secondary_and_selective_logic_traps() {
+        let mut entries = BTreeMap::new();
+        let mut e = mk_entry(0, "bad_sec", vec!["主键"], "内容", false, false, None);
+        e.selective = false;
+        e.keysecondary = vec!["二级键".into()];
+        e.selective_logic = Some(9);
+        entries.insert("0".into(), e);
+
+        let issues = check_recursion_health("main", &entries);
+        let gates: BTreeSet<&str> = issues.iter().map(|i| i.gate.as_str()).collect();
+        assert!(gates.contains("secondary_keys_ignored"));
+        assert!(gates.contains("invalid_selective_logic"));
+    }
 }

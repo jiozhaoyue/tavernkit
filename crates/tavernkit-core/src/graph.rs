@@ -50,6 +50,27 @@ pub fn build_graph(project_dir: &Path, branch: &str) -> Result<GraphData, CoreEr
                     relation: "extends".into(),
                 });
             }
+            if let Some(ref fork_at) = bc.fork_at {
+                edges.push(GraphEdge {
+                    from: fork_at.clone(),
+                    to: format!("branch:{br}"),
+                    relation: "fork_at".into(),
+                });
+            }
+            if let Some(ref merge_at) = bc.merge_at {
+                edges.push(GraphEdge {
+                    from: format!("branch:{br}"),
+                    to: merge_at.clone(),
+                    relation: "merge_at".into(),
+                });
+            }
+            for anchor in &bc.sync_anchors {
+                edges.push(GraphEdge {
+                    from: format!("branch:{br}"),
+                    to: anchor.clone(),
+                    relation: "syncs_with".into(),
+                });
+            }
         }
     }
 
